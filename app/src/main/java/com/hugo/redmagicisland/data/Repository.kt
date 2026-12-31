@@ -95,7 +95,7 @@ object Repository {
             notifOverflow = overflow,
             bluetooth = valueOf(BluetoothModule, ctx) ?: false,
             alarm = valueOf(AlarmModule, ctx) ?: false,
-            ringer = valueOf(RingerModeModule, ctx),
+            ringer = valueOf(RingerModule, ctx),
             netSpeed = valueOf(NetworkSpeedModule, ctx),
             wifi = valueOf(WifiModule, ctx) ?: false,
             signalBars = valueOf(SignalModule, ctx),
