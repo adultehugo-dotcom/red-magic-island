@@ -1,0 +1,13 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+app/build/
+*.apk.idsig
+# Le jar du wrapper est regenere par Android Studio ou `gradle wrapper` (voir README)
+gradle/wrapper/gradle-wrapper.jar
