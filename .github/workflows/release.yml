@@ -1,0 +1,47 @@
+name: Build APK release
+
+# Reconstruit l'APK release signe sur tag (v*) ou a la demande, et l'attache a la release GitHub.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Tests unitaires et lint
+        run: gradle --no-daemon testDebugUnitTest lintDebug
+
+      - name: APK release
+        run: gradle --no-daemon assembleRelease
+
+      - name: Verifier la signature
+        run: |
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "red-magic-island-${GITHUB_REF_NAME#v}.apk"
+
+      - name: Publier l'APK dans la release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          FILE="red-magic-island-${TAG#v}.apk"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Red Magic Island $TAG" --notes "APK release signe, construit automatiquement par GitHub Actions."
+          gh release upload "$TAG" "$FILE" --clobber
