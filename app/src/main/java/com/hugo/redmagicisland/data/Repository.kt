@@ -1,0 +1,163 @@
+package com.hugo.redmagicisland.data
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.hugo.redmagicisland.core.DemoData
+import com.hugo.redmagicisland.core.MediaState
+import com.hugo.redmagicisland.core.ModuleDiag
+import com.hugo.redmagicisland.core.ModuleState
+import com.hugo.redmagicisland.core.NotifGlyph
+import com.hugo.redmagicisland.core.Prefs
+import com.hugo.redmagicisland.core.StatusSnapshot
+import com.hugo.redmagicisland.service.IslandNotificationsListener
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+enum class MediaCommand { PLAY_PAUSE, NEXT, PREV, SEEK }
+
+/**
+ * Point central : agrège les modules, garde le dernier instantané, le diagnostic et la liste des pannes.
+ * Tout est protégé : une erreur de module devient une valeur absente, jamais une exception.
+ */
+object Repository {
+    private var app: Context? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    val snapshot: StateFlow<StatusSnapshot> get() = _snapshot
+    private val _snapshot = MutableStateFlow(StatusSnapshot())
+
+    val media: StateFlow<MediaState> get() = _media
+    private val _media = MutableStateFlow(MediaState())
+
+    val diag: StateFlow<List<ModuleDiag>> get() = _diag
+    private val _diag = MutableStateFlow<List<ModuleDiag>>(emptyList())
+
+    val broken: StateFlow<List<String>> get() = _broken
+    private val _broken = MutableStateFlow<List<String>>(emptyList())
+
+    @Volatile private var glyphs: List<NotifGlyph> = emptyList()
+    @Volatile private var overflow: Int = 0
+
+    /** Appelé (sur le thread principal) dès que les données changent. */
+    @Volatile var onChange: (() -> Unit)? = null
+    /** Appelé (sur le thread principal) quand une alerte de casse doit être notifiée. */
+    @Volatile var onBreakage: ((List<String>) -> Unit)? = null
+
+    fun init(ctx: Context) {
+        if (app == null) {
+            app = ctx.applicationContext
+            Prefs.init(ctx)
+        }
+    }
+
+    fun updateNotifications(g: List<NotifGlyph>, extra: Int) {
+        glyphs = g
+        overflow = extra
+        refreshStatus()
+    }
+
+    fun updateMedia(state: MediaState) {
+        if (_media.value != state) {
+            _media.value = state
+            notifyChange()
+        }
+    }
+
+    fun notifyChange() {
+        main.post { onChange?.invoke() }
+    }
+
+    private fun <T> valueOf(m: IslandModule<T>, ctx: Context): T? =
+        (runModule(m, ctx) as? ModuleState.Ok)?.value
+
+    /** Relit toutes les sources et publie un nouvel instantané si quelque chose a changé. */
+    fun refreshStatus() {
+        val ctx = app ?: return
+        if (Prefs.demoMode) {
+            val s = DemoData.snapshot(ctx)
+            if (s != _snapshot.value) {
+                _snapshot.value = s
+                notifyChange()
+            }
+            val m = DemoData.media(ctx)
+            if (_media.value != m) {
+                _media.value = m
+                notifyChange()
+            }
+            return
+        }
+        val battery = valueOf(BatteryModule, ctx)
+        val s = StatusSnapshot(
+            time = valueOf(TimeModule, ctx),
+            refreshRate = valueOf(RefreshRateModule, ctx),
+            notifGlyphs = glyphs,
+            notifOverflow = overflow,
+            bluetooth = valueOf(BluetoothModule, ctx) ?: false,
+            alarm = valueOf(AlarmModule, ctx) ?: false,
+            ringer = valueOf(RingerModeModule, ctx),
+            netSpeed = valueOf(NetworkSpeedModule, ctx),
+            wifi = valueOf(WifiModule, ctx) ?: false,
+            signalBars = valueOf(SignalModule, ctx),
+            batteryPercent = battery?.percent,
+            charging = battery?.charging ?: false,
+        )
+        if (s != _snapshot.value) {
+            _snapshot.value = s
+            notifyChange()
+        }
+    }
+
+    /** Envoie une commande au lecteur actif (ou au lecteur de démo). */
+    fun mediaCommand(cmd: MediaCommand, seekFraction: Float? = null) {
+        if (Prefs.demoMode) {
+            DemoData.command(cmd.name, seekFraction)
+            refreshStatus()
+            return
+        }
+        IslandNotificationsListener.command(cmd, seekFraction)
+    }
+
+    /**
+     * AUTO-DIAGNOSTIC : teste chaque module et chaque hypothèse.
+     * - un module critique qui était OK par le passé puis échoue est ajouté à la liste des pannes ;
+     * - la liste des pannes est publiée dans [broken] et une notification est demandée via [onBreakage].
+     */
+    fun runDiagnostics() {
+        val ctx = app ?: return
+        val demo = Prefs.demoMode
+        val out = ArrayList<ModuleDiag>(ALL_MODULES.size)
+        val brokenNow = ArrayList<String>()
+        for (m in ALL_MODULES) {
+            val demoValue = m.demoDisplay
+            if (demo && demoValue != null) {
+                out.add(ModuleDiag(m.id, m.label, true, demoValue, m.critical))
+                continue
+            }
+            val st = runModule(m, ctx)
+            val ok = st is ModuleState.Ok
+            val text = when (st) {
+                is ModuleState.Ok -> st.display
+                is ModuleState.Ko -> st.error
+            }
+            if (ok) {
+                if (m.critical) Prefs.markEverOk(m.id)
+            } else if (m.critical && Prefs.wasEverOk(m.id)) {
+                brokenNow.add("${m.label.lowercase()} : $text")
+            }
+            out.add(ModuleDiag(m.id, m.label, ok, text, m.critical))
+        }
+        _diag.value = out
+        if (_broken.value != brokenNow) _broken.value = brokenNow
+        if (brokenNow.isNotEmpty()) {
+            val hash = brokenNow.joinToString("|").hashCode().toString()
+            if (hash != Prefs.lastAlertHash) {
+                Prefs.lastAlertHash = hash
+                val copy = ArrayList(brokenNow)
+                main.post { onBreakage?.invoke(copy) }
+            }
+        } else if (Prefs.lastAlertHash != null) {
+            Prefs.lastAlertHash = null
+        }
+    }
+}
