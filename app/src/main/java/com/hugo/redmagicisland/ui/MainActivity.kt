@@ -174,12 +174,14 @@ fun IslandApp(openDiag: Boolean) {
 private fun HomeTab(refresh: Int, onRefresh: () -> Unit, goTo: (Int) -> Unit) {
     val ctx = LocalContext.current
     val broken by Repository.broken.collectAsState()
-    var enabled by remember(refresh) { mutableStateOf(Prefs.islandEnabled) }
-    var demo by remember(refresh) { mutableStateOf(Prefs.demoMode) }
+    var enabled by remember { mutableStateOf(Prefs.islandEnabled) }
+    var demo by remember { mutableStateOf(Prefs.demoMode) }
     var message by remember { mutableStateOf<String?>(null) }
 
     // L'interrupteur suit l'intention de Hugo (Prefs), pas l'état du service : si le système
     // arrête le service, l'interrupteur reste allumé et l'appli relance le service.
+    // Seul Hugo peut changer Prefs.islandEnabled (jamais le service, même après un échec d'affichage).
+    LaunchedEffect(refresh) { enabled = Prefs.islandEnabled }
     LaunchedEffect(enabled) {
         while (enabled) {
             if (!IslandService.isRunning) {
@@ -216,8 +218,10 @@ private fun HomeTab(refresh: Int, onRefresh: () -> Unit, goTo: (Int) -> Unit) {
                     Text(
                         when {
                             !enabled -> "Île désactivée"
-                            IslandService.isRunning && IslandService.displayProof.attached && IslandService.displayProof.shown ->
+                            IslandService.isRunning && IslandService.displayProof.windowLive ->
                                 "Île active — " + IslandService.displayProof.placement
+                            IslandService.isRunning && !IslandService.displayProof.lastError.isNullOrBlank() ->
+                                "Service lancé, affichage impossible pour l'instant : " + IslandService.displayProof.lastError
                             IslandService.isRunning -> "Service lancé, fenêtre en attente d'affichage"
                             else -> "Démarrage… relance du service"
                         },
@@ -509,6 +513,13 @@ private fun DiagTab(diag: List<ModuleDiag>, refresh: Int, onRefresh: () -> Unit)
     val broken by Repository.broken.collectAsState()
     val info = remember(refresh) { SystemActions.deviceInfo(ctx) }
     val proof = remember(refresh) { IslandService.displayProof }
+    // À l'ouverture de l'onglet, force une preuve fraîche (sinon elle peut dater d'avant l'affichage).
+    LaunchedEffect(Unit) {
+        IslandService.refreshDisplayProofNow()
+        delay(900)
+        Repository.runDiagnostics()
+        onRefresh()
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
