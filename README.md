@@ -5,14 +5,32 @@ Application Android native en Kotlin (overlay système + Compose pour les régla
 
 [![Release](https://img.shields.io/github/v/release/adultehugo-dotcom/red-magic-island)](https://github.com/adultehugo-dotcom/red-magic-island/releases/latest)
 
-## Nouveauté v1.0.1 — correctif après le premier test sur le RedMagic 11 Pro
+## Nouveauté v1.0.2 — correctif après le test de la v1.0.1 sur le RedMagic 11 Pro
 
-**Ce qui n'allait pas en v1.0.0**
+**Ce qui n'allait pas en v1.0.1**
+
+- Le service d'accessibilité était connecté, mais `IslandService` ajoutait encore les fenêtres avec **son propre** `WindowManager` et son propre `Context`. Or Android n'autorise `TYPE_ACCESSIBILITY_OVERLAY` qu'au `WindowManager` obtenu depuis le service d'accessibilité lui-même (celui qui porte le jeton d'accessibilité, `mWindowToken`). Sur le téléphone : `BadTokenException: token null is not valid` → aucune fenêtre, ni accessibilité, ni repli.
+- Le module « Fenêtre de l'île attachée / affichée » pouvait rester vert sur une preuve périmée, et « Au-dessus de la barre d'état » pouvait être affiché sans mesure réelle des couches.
+- L'interrupteur « Afficher l'île » pouvait retomber tout seul après l'échec (écriture `apply()` non garantie avant un arrêt du processus, et état local réinitialisé à chaque rafraîchissement).
+- Le flou système (`FLAG_BLUR_BEHIND`) était demandé dès l'ajout de la fenêtre ; sur la vidéo de Hugo, tout l'écran est devenu flou et pixelisé quelques secondes au moment de l'activation.
+
+**Ce qui change en v1.0.2**
+
+- **Toutes les fenêtres de l'île passent par le `Context` et le `WindowManager` du service d'accessibilité** en mode accessibilité : masque, fenêtre de tap extérieur et `IslandView`, mais aussi `addView`, `updateViewLayout`, `removeView`, `onIslandGeometry`, changement de flou, `onUnbind`/`onDestroy`. Le code des fenêtres reste à un seul endroit (`IslandService`) : il reçoit un hôte (`OverlayHost` = Context + WindowManager) choisi par `resolveHost`. Le repli `TYPE_APPLICATION_OVERLAY` utilise le `WindowManager` d'`IslandService`. À la déconnexion du service d'accessibilité, ses fenêtres sont retirées proprement avant de repasser en overlay classique.
+- **Repli réellement affiché** : le plan est calculé par `planWindowTypes` puis exécuté par `runOverlayPlan` (accessibilité → repli classique si `Settings.canDrawOverlays`). Si `TYPE_ACCESSIBILITY_OVERLAY` échoue (jeton, app-op…), l'échec est conservé pour la Preuve d'affichage et l'île est ajoutée en `TYPE_APPLICATION_OVERLAY` **juste sous la barre d'état**. En cas d'échec total, l'appli réessaie toutes les 2,5 s tant que l'interrupteur est allumé.
+- **Interrupteur fidèle** : `Prefs.islandEnabled` n'est modifié que par Hugo, est écrit avec `commit()`, et l'état local du commutateur n'est plus réinitialisé par le rafraîchissement. Un échec d'affichage ne coupe plus l'île.
+- **Flou uniquement sur la petite fenêtre de l'île** : `FLAG_BLUR_BEHIND` et `blurBehindRadius` ne sont jamais posés sur le masque ni sur la fenêtre de tap extérieur (qui devient plein écran). Le flou n'est activé qu'après l'attachement réel de la vue, avec un garde-fou de taille (fenêtre ≤ 140 dp de haut), et retiré avant tout retrait.
+- **Diagnostic honnête** : « Fenêtre de l'île affichée » vérifie l'état **live** de la vue (`isAttachedToWindow` + `isShown` + `windowVisibility == VISIBLE`) et le module est recalculé à chaque mise à jour de preuve ; « Au-dessus de la barre d'état » n'est vrai que si la fenêtre est réellement affichée **et** que les deux couches lues par le service d'accessibilité donnent `couche île > couche barre d'état` (sinon « non vérifié » ou « SOUS »). Une ligne « Fenêtres vues (accessibilité) » affiche la liste brute (type, titre, position, couche).
+- L'onglet Diagnostic rafraîchit la preuve à son ouverture.
+
+**Historique — correctif v1.0.1**
+
+#### Ce qui n'allait pas en v1.0.0
 
 1. **L'île ne s'affichait jamais.** La fenêtre était un `TYPE_APPLICATION_OVERLAY`. Android dessine ce type de fenêtre **sous la barre d'état**. L'île était positionnée dans la zone de la barre d'état → dessinée derrière, donc invisible. Le mode « immersif » écrivait bien `policy_control = immersive.status=*`, mais **REDMAGICOS11.5.9MR1_EA l'ignore** : la vraie barre d'état RedMagic restait visible en haut de toutes les captures. Le Diagnostic disait « OK » parce qu'il ne lisait que la valeur écrite dans `Settings.Global` et que `wm.addView` ne levait pas d'exception.
 2. **Alerte « plus compatible » à tort.** Les modules `service` (« Service de l'île vivant ») et `overlay_attache` (« Fenêtre de l'île attachée ») étaient « critiques ». Ils avaient été mémorisés OK. Dès que l'île était arrêtée (interrupteur éteint, service tué, mode démo…), ils passaient KO et déclenchaient l'alerte de compatibilité, qui restait affichée.
 
-**Ce qui change en v1.0.1**
+#### Ce qui change en v1.0.1
 
 - **Affichage au-dessus de la barre d'état** : l'appli utilise un **service d'accessibilité minimal** (`IslandAccessibilityService`, ne lit aucun texte, n'agit sur aucune autre appli). Il donne le droit d'ajouter l'île en **`TYPE_ACCESSIBILITY_OVERLAY`** (couche 31 dans AOSP, **au-dessus** de la barre d'état et de la barre de navigation). Un **masque noir** non tactile recouvre la vraie barre d'état quand l'île est visible, avec un trou transparent sous la fenêtre de l'île pour que le verre et le flou voient toujours l'appli en dessous. La capsule repliée est ainsi seule en haut, sans texte ni icône.
 - **Repli automatique** : si le type accessibilité est refusé (ou si la vérification montre que la fenêtre reste sous la barre d'état), l'appli revient à `TYPE_APPLICATION_OVERLAY` et place l'île **juste sous la barre d'état** : visible, jamais cachée derrière.
@@ -38,15 +56,15 @@ Application Android native en Kotlin (overlay système + Compose pour les régla
 
 ## Captures d'écran
 
-Les images sont attachées à la release [`v1.0.1`](https://github.com/adultehugo-dotcom/red-magic-island/releases/tag/v1.0.1) (dossier `docs/captures/` du dépôt, voir [`docs/captures/LISEZMOI.md`](docs/captures/LISEZMOI.md)).
+Les images sont attachées à la release [`v1.0.2`](https://github.com/adultehugo-dotcom/red-magic-island/releases/tag/v1.0.2) (dossier `docs/captures/` du dépôt, voir [`docs/captures/LISEZMOI.md`](docs/captures/LISEZMOI.md)).
 
 | Repliée (sans média) | Étirée : barre d'état | Carte musique | Repliée avec mini pochette |
 |---|---|---|---|
-| ![Repliée](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.1/01-replie.jpg) | ![Barre d'état](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.1/02-etire-barre-etat.jpg) | ![Carte musique](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.1/03-carte-musique.jpg) | ![Retour replié](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.1/05-retour-replie.jpg) |
+| ![Repliée](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.2/01-replie.jpg) | ![Barre d'état](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.2/02-etire-barre-etat.jpg) | ![Carte musique](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.2/03-carte-musique.jpg) | ![Retour replié](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.2/05-retour-replie.jpg) |
 
 | Mi-animation (50 %) | Détails en fondu (78 %) | Carte musique à mi-course (55 %) |
 |---|---|---|
-| ![Mi-animation](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.1/04-mi-animation.jpg) | ![Fondu](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.1/04b-details-en-fondu.jpg) | ![Carte mi-course](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.1/05b-carte-musique-mi-animation.jpg) |
+| ![Mi-animation](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.2/04-mi-animation.jpg) | ![Fondu](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.2/04b-details-en-fondu.jpg) | ![Carte mi-course](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.2/05b-carte-musique-mi-animation.jpg) |
 
 **Comment ces images ont été faites (à lire) :** ce sont des rendus JVM du vrai code de `IslandView` (test Robolectric, graphismes natifs Skia, voir `app/src/test/.../IslandScreenshotTest.kt`), posés sur un fond simulé (noir + lumières colorées). Ce ne sont **pas** des captures d'un téléphone ni d'un émulateur : aucun émulateur n'a pu démarrer dans l'environnement de build (espace disque insuffisant). Dans ces rendus, `shaderEnabled = false` et `blurEnabled = false` : le **flou d'arrière-plan système** et le **shader AGSL** (réfraction, dispersion, Fresnel, grain) ne sont donc pas visibles. Ce qui est montré : géométrie, textes, icônes vectorielles, dégradés du verre, liserés, reflet, ombre, boutons, barre de progression. Le rendu AGSL + flou réel et l'affichage réel au-dessus de la barre d'état restent à vérifier sur le RedMagic 11 Pro.
 
@@ -54,8 +72,8 @@ Les images sont attachées à la release [`v1.0.1`](https://github.com/adultehug
 
 Même package `com.hugo.redmagicisland` et **même clé de signature** que la v1.0.0 : la mise à jour écrase l'ancienne version et garde les réglages.
 
-1. Sur le téléphone, ouvrir la release : <https://github.com/adultehugo-dotcom/red-magic-island/releases/latest> et télécharger `red-magic-island-1.0.1.apk`, puis l'installer.
-   Ou depuis le PC (téléphone branché) : `adb install -r -d red-magic-island-1.0.1.apk`.
+1. Sur le téléphone, ouvrir la release : <https://github.com/adultehugo-dotcom/red-magic-island/releases/latest> et télécharger `red-magic-island-1.0.2.apk`, puis l'installer.
+   Ou depuis le PC (téléphone branché) : `adb install -r -d red-magic-island-1.0.2.apk`.
 2. Ouvrir **Red Magic Island**. L'ancienne alerte de compatibilité disparaît dès le premier diagnostic (l'ancienne notification est annulée).
 3. **Activer le service d'accessibilité** (obligatoire pour l'affichage AU-DESSUS de la barre d'état) :
    - **Par le téléphone** : Paramètres → Accessibilité → **Red Magic Island** → activer.
@@ -119,13 +137,14 @@ adb shell appops set com.hugo.redmagicisland SYSTEM_ALERT_WINDOW allow
 
 ## Technique
 
-- **Langage** : Kotlin 2.2.20, AGP 8.13.2, Gradle 8.14.3, Compose BOM 2025.12.01, `minSdk 31`, `compileSdk = targetSdk = 36`, package `com.hugo.redmagicisland`, **versionCode 2 / versionName 1.0.1**.
-- **Fenêtres** : `IslandService` (foreground service `specialUse`) + `WindowManager` :
-  - mode accessibilité : `TYPE_ACCESSIBILITY_OVERLAY` (île, masque, fenêtre de tap extérieur) ;
-  - repli : `TYPE_APPLICATION_OVERLAY` placé sous la barre d'état.
+- **Langage** : Kotlin 2.2.20, AGP 8.13.2, Gradle 8.14.3, Compose BOM 2025.12.01, `minSdk 31`, `compileSdk = targetSdk = 36`, package `com.hugo.redmagicisland`, **versionCode 3 / versionName 1.0.2**.
+- **Fenêtres** : `IslandService` (foreground service `specialUse`) + un `OverlayHost` (Context + WindowManager) :
+  - mode accessibilité : `TYPE_ACCESSIBILITY_OVERLAY` (île, masque, fenêtre de tap extérieur), avec le **Context et le WindowManager d'`IslandAccessibilityService`** (jeton d'accessibilité) ; `IslandService` ne crée, ne met à jour et ne retire aucune vue d'accessibilité avec son propre WindowManager ;
+  - repli : `TYPE_APPLICATION_OVERLAY` placé sous la barre d'état, avec le WindowManager d'`IslandService` ;
+  - plan : `planWindowTypes` / `runOverlayPlan` (`core/DisplayPolicy.kt`) : accessibilité puis repli, chaque tentative utilise son propre hôte et nettoie ses fenêtres avec le WindowManager qui les a créées.
   Flags : `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED` (+ `FLAG_BLUR_BEHIND` si le flou système est actif ; masque en plus `FLAG_NOT_TOUCHABLE`), gravité `TOP | CENTER_HORIZONTAL`. `blurBehindRadius` est limité au rectangle de l'île. `StatusBarMaskView` (masque) dessine tout sauf un trou `clipOutRect` sous la fenêtre de l'île.
 - **Service d'accessibilité** : `IslandAccessibilityService`, config `res/xml/island_accessibility_service.xml` (`flagRetrieveInteractiveWindows`, `canRetrieveWindowContent`). Il ne traite aucun événement (`onAccessibilityEvent` vide) et ne lit aucun texte : il sert d'autorisation `OP_CREATE_ACCESSIBILITY_OVERLAY` et de sonde réelle des fenêtres (`AccessibilityService.getWindows()`, `AccessibilityWindowInfo.getLayer()`, titre de fenêtre).
-- **Preuve d'affichage** : `DisplayProof` (`core/Models.kt`), calculée par `IslandService.updateDisplayProof()` après ajout (500 ms et 1,4 s) et sur demande. Elle déclenche le repli vérifié si `couche île ≤ couche barre d'état` alors que la barre est visible.
+- **Preuve d'affichage** : `DisplayProof` (`core/Models.kt`), calculée par `IslandService.updateDisplayProof()` après ajout (500 ms et 1,4 s) et sur demande ; le verdict vient de `computeDisplayVerdict` (`core/DisplayPolicy.kt`). Elle déclenche le repli vérifié si `couche île ≤ couche barre d'état` alors que la barre est visible. Chaque preuve recalcule le diagnostic, et `IslandService.isIslandWindowVisibleNow()` vérifie la vue réelle (attachée, `isShown`, `windowVisibility == VISIBLE`, taille > 0).
 - **Rendu** : vue custom `IslandView` (Canvas accéléré matériel) + **shader AGSL `RuntimeShader`** (`overlay/GlassShader.kt`, API 33+) appliqué avec `RenderEffect.createRuntimeShaderEffect` : réfraction/lentille sur les bords, dispersion chromatique, Fresnel + liseré spéculaire, reflet directionnel qui suit l'extension, grain fin, ombre douce. API 31-32 ou shader refusé : même dessin sans shader (dégradés, liserés, reflet, ombre en Canvas). **Flou réel** : `blurBehindRadius` + `FLAG_BLUR_BEHIND`, suivi via `addCrossWindowBlurEnabledListener`. Pas de MediaProjection.
 - **Animations** : `SpringAnimation` / `SpringForce` (stiffness 520, damping 0.78 → ~0,5 s) pour largeur, hauteur, rayon, flou et alpha ; ressort séparé pour le reflet directionnel. Aucun rendu au repos.
 - **Données** : modules isolés dans `data/Modules.kt` (interface `IslandModule<T>`, `ModuleState.Ok/Ko`, `runModule` avec `try/catch(Throwable)`). Voir [`COMPATIBILITE.md`](COMPATIBILITE.md).
@@ -145,7 +164,7 @@ adb shell appops set com.hugo.redmagicisland SYSTEM_ALERT_WINDOW allow
 # ou, sans wrapper : gradle assembleRelease testDebugUnitTest lintDebug
 ```
 
-Le workflow `.github/workflows/release.yml` (GitHub Actions, Gradle 8.14.3 + JDK 17) lance les tests, le lint, reconstruit l'APK signé et l'attache à la release sur un tag `v*`. Le workflow `attach-assets.yml` reconstruit l'APK et régénère les captures, puis les attache à la release `v1.0.1`.
+Le workflow `.github/workflows/release.yml` (GitHub Actions, Gradle 8.14.3 + JDK 17) lance les tests, le lint, reconstruit l'APK signé et l'attache à la release sur un tag `v*`. Le workflow `attach-assets.yml` reconstruit l'APK et régénère les captures, puis les attache à la release `v1.0.2`.
 
 ### Signature
 
@@ -161,9 +180,9 @@ Vérification : `apksigner verify --print-certs app-release.apk`.
 
 ```
 app/src/main/java/com/hugo/redmagicisland/
-  core/      Models (dont DisplayProof), Prefs, DemoData
+  core/      Models (dont DisplayProof), DisplayPolicy, Prefs, DemoData
   data/      Modules (sources isolées), Repository (agrégat + auto-diagnostic), AlertPolicy
-  service/   IslandService (overlay, masque, preuve), IslandAccessibilityService, IslandNotificationsListener, BootReceiver
+  service/   IslandService (overlay, masque, preuve), OverlayHost, IslandAccessibilityService, IslandNotificationsListener, BootReceiver
   overlay/   IslandView (rendu + gestes + ressort), GlassShader (AGSL), StatusBarMaskView
   ui/        MainActivity (Compose : Accueil, Réglages, Diagnostic, Aide)
   util/      Format, SystemActions

@@ -8,7 +8,7 @@ gradle testDebugUnitTest
 ```
 
 Elles sont écrites dans ce dossier sous les noms `01-replie.jpg` … `05b-carte-musique-mi-animation.jpg`,
-puis attachées à la release `v1.0.1` par le workflow `.github/workflows/attach-assets.yml`.
+puis attachées à la release `v1.0.2` par le workflow `.github/workflows/attach-assets.yml`.
 
 Ce ne sont **pas** des captures d'un téléphone ni d'un émulateur : aucun émulateur n'a pu démarrer dans
 l'environnement de build (espace disque insuffisant). Dans ces rendus, `shaderEnabled = false` et

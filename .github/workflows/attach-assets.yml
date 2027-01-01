@@ -1,6 +1,6 @@
-name: Attach release assets (v1.0.1)
+name: Attach release assets (v1.0.2)
 
-# Reconstruit l'APK release signé et régénère les captures, puis les attache à la release v1.0.1.
+# Reconstruit l'APK release signé et régénère les captures, puis les attache à la release v1.0.2.
 on:
   push:
     branches:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -39,16 +39,16 @@ jobs:
         run: |
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
-          cp app/build/outputs/apk/release/app-release.apk red-magic-island-1.0.1.apk
+          cp app/build/outputs/apk/release/app-release.apk red-magic-island-1.0.2.apk
 
-      - name: Publier APK et captures dans la release v1.0.1
+      - name: Publier APK et captures dans la release v1.0.2
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.1"
+          TAG="v1.0.2"
           gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "Red Magic Island v1.0.1" --notes "Correctif : île affichée au-dessus de la barre d'état (service d'accessibilité, TYPE_ACCESSIBILITY_OVERLAY + masque) et fin des fausses alertes de compatibilité. APK release signé et captures, construits par GitHub Actions."
-          gh release upload "$TAG" red-magic-island-1.0.1.apk --clobber
+            gh release create "$TAG" --title "Red Magic Island v1.0.2" --notes "Correctif v1.0.2 : fenêtres accessibilité créées avec le WindowManager/Context du service d'accessibilité (fin du BadTokenException), repli overlay réellement affiché, flou limité à la fenêtre de l'île, diagnostic honnête (état live + couches mesurées). APK release signé et captures, construits par GitHub Actions."
+          gh release upload "$TAG" red-magic-island-1.0.2.apk --clobber
           shopt -s nullglob
           FILES=(docs/captures/*.jpg)
           if [ ${#FILES[@]} -gt 0 ]; then
