@@ -1,0 +1,180 @@
+// ---------------------------------------------------------------------------------------------
+// Hypothèses techniques
+// ---------------------------------------------------------------------------------------------
+
+object SdkModule : IslandModule<Int> {
+    override val id = "sdk"
+    override val label = "Niveau SDK Android"
+    override val demoDisplay = "SDK ${Build.VERSION.SDK_INT} (OK)"
+    override fun read(ctx: Context): ModuleState<Int> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ModuleState.Ok(Build.VERSION.SDK_INT, "SDK ${Build.VERSION.SDK_INT} (OK)")
+        else ModuleState.Ko("SDK ${Build.VERSION.SDK_INT} trop ancien (31 minimum)")
+}
+
+object OverlayModule : IslandModule<Boolean> {
+    override val id = "overlay"
+    override val label = "Affichage par-dessus les autres applis"
+    override fun read(ctx: Context): ModuleState<Boolean> =
+        if (Settings.canDrawOverlays(ctx)) ModuleState.Ok(true, "autorisé") else ModuleState.Ko("non autorisé")
+}
+
+object ListenerAccessModule : IslandModule<Boolean> {
+    override val id = "acces_notifications"
+    override val label = "Accès aux notifications"
+    override fun read(ctx: Context): ModuleState<Boolean> =
+        if (IslandNotificationsListener.hasAccess(ctx)) ModuleState.Ok(true, "autorisé") else ModuleState.Ko("accès refusé")
+}
+
+object ListenerConnectedModule : IslandModule<Boolean> {
+    override val id = "listener"
+    override val label = "Service d'écoute connecté"
+    override fun read(ctx: Context): ModuleState<Boolean> =
+        if (IslandNotificationsListener.connected) ModuleState.Ok(true, "connecté") else ModuleState.Ko("non connecté")
+}
+
+object ServiceModule : IslandModule<Boolean> {
+    override val id = "service"
+    override val label = "Service de l'île vivant"
+    /** Module d'état : jamais critique, jamais dans l'alerte de compatibilité. */
+    override val critical = false
+    override fun read(ctx: Context): ModuleState<Boolean> {
+        if (IslandService.isRunning) return ModuleState.Ok(true, "actif")
+        return if (Prefs.islandEnabled) ModuleState.Ko("arrêté — relance demandée")
+        else ModuleState.Ko("île désactivée (interrupteur « Afficher l'île » éteint)")
+    }
+}
+
+object OverlayAttachedModule : IslandModule<Boolean> {
+    override val id = "overlay_attache"
+    override val label = "Fenêtre de l'île affichée"
+    /** Module d'état : jamais critique, jamais dans l'alerte de compatibilité. */
+    override val critical = false
+    override fun read(ctx: Context): ModuleState<Boolean> {
+        val p = IslandService.displayProof
+        // État LIVE de la vue, pas seulement la dernière preuve mémorisée : jamais OK sans une vue
+        // réellement attachée ET visible (isAttachedToWindow + isShown + windowVisibility VISIBLE).
+        val live = IslandService.isIslandWindowVisibleNow()
+        if (live && p.windowLive && p.attached && p.shown && p.windowVisibility == 0 && p.windowType != "aucune") {
+            return ModuleState.Ok(true, "${p.windowType} — ${p.placement}")
+        }
+        if (p.probeIslandSeen && !live) {
+            // La sonde du service d'accessibilité voit une fenêtre 'RedMagicIsland' : jamais « aucune fenêtre ».
+            val why = p.lastRemoveError?.lineSequence()?.firstOrNull()
+            return ModuleState.Ko(
+                "fenêtre 'RedMagicIsland' encore vue par l'accessibilité (couche ${p.islandLayer ?: "?"}) — " +
+                    (why ?: "retrait non confirmé")
+            )
+        }
+        if (!Prefs.islandEnabled && !live && p.windowType == "aucune") return ModuleState.Ko("île désactivée (aucune fenêtre)")
+        if (!live) {
+            p.lastError?.let { return ModuleState.Ko("non affichée : $it") }
+            if (!p.attached) return ModuleState.Ko("non attachée (service ${if (IslandService.isRunning) "lancé" else "arrêté"})")
+            return ModuleState.Ko("aucune fenêtre réellement visible (isShown=${p.shown}, windowVisibility=${p.windowVisibility})")
+        }
+        return ModuleState.Ko("fenêtre attachée, preuve d'affichage en cours de vérification")
+    }
+}
+
+object AccessibilityOverlayModule : IslandModule<Boolean> {
+    override val id = "accessibilite"
+    override val label = "Service d'accessibilité (île au-dessus de la barre d'état)"
+    override val critical = false
+    override fun read(ctx: Context): ModuleState<Boolean> {
+        val enabled = IslandAccessibilityService.isEnabledInSettings(ctx)
+        val connected = IslandAccessibilityService.connected
+        return when {
+            connected -> {
+                val p = IslandService.displayProof
+                when {
+                    p.aboveStatusBar == true -> ModuleState.Ok(true, "connecté — fenêtre au-dessus de la barre d'état (couche ${p.islandLayer} > ${p.statusBarLayer})")
+                    p.windowType.startsWith("TYPE_ACCESSIBILITY_OVERLAY") ->
+                        ModuleState.Ok(true, "connecté — fenêtre TYPE_ACCESSIBILITY_OVERLAY, ordre des couches non vérifié")
+                    p.probeIslandSeen ->
+                        ModuleState.Ok(true, "connecté — fenêtre d'île vue par l'accessibilité (couche ${p.islandLayer ?: "?"}), type non suivi par le service")
+                    else -> ModuleState.Ko("connecté — mais aucune fenêtre d'accessibilité affichée (${p.placement})")
+                }
+            }
+            enabled -> ModuleState.Ko("coché dans Réglages mais service non connecté (relance l'appli)")
+            else -> ModuleState.Ko("non activé — repli : île placée SOUS la barre d'état (visible, pas par-dessus)")
+        }
+    }
+}
+
+object BlurModule : IslandModule<Boolean> {
+    override val id = "flou"
+    override val label = "Flou d'arrière-plan système"
+    override val critical = false
+
+    // FRAGILE-OS: WindowManager.isCrossWindowBlurEnabled() (API 31) ; RedMagic OS peut le couper (économie batterie, mode jeu).
+    override fun read(ctx: Context): ModuleState<Boolean> {
+        val wm = ctx.getSystemService(WindowManager::class.java)
+            ?: return ModuleState.Ko("WindowManager absent")
+        val enabled = wm.isCrossWindowBlurEnabled
+        // Le flou système n'est plus utilisé du tout : sur Android il floute tout l'écran derrière une fenêtre d'overlay.
+        return if (enabled) ModuleState.Ok(true, "disponible (non utilisé : verre dessiné par l'AGSL)")
+        else ModuleState.Ok(false, "désactivé par le système (verre dessiné par l'AGSL)")
+    }
+}
+
+object RenderEffectModule : IslandModule<Boolean> {
+    override val id = "shader"
+    override val label = "Shader AGSL (RenderEffect)"
+    override val critical = false
+    override fun read(ctx: Context): ModuleState<Boolean> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ModuleState.Ok(true, "RuntimeShader disponible")
+        else ModuleState.Ok(false, "AGSL demande Android 13 ; repli dégradés + reflets")
+}
+
+object ImmersiveModule : IslandModule<Boolean> {
+    override val id = "immersif"
+    override val label = "Mode immersif système (barre d'état masquée)"
+    override val critical = false
+
+    // FRAGILE-OS: Settings.Global "policy_control" = "immersive.status=*" (SystemUI).
+    // Sur REDMAGICOS11.5.9MR1_EA (Android 16), la valeur est écrite mais SystemUI l'ignore :
+    // la barre reste visible. On ne dit donc JAMAIS OK sur la seule valeur écrite ; on vérifie
+    // si une fenêtre de barre d'état est réellement visible grâce au service d'accessibilité.
+    override fun read(ctx: Context): ModuleState<Boolean> {
+        val v = Settings.Global.getString(ctx.contentResolver, "policy_control") ?: ""
+        val written = v.contains("immersive.status=*")
+        val probe = IslandAccessibilityService.probeWindows()
+        if (!probe.listAvailable) {
+            return ModuleState.Ko(
+                if (written) "policy_control écrit mais non vérifié (service d'accessibilité non connecté) : la barre reste visible"
+                else "non appliqué — barre d'état visible",
+            )
+        }
+        if (probe.statusBarWindowVisible) {
+            return ModuleState.Ko(
+                if (written) "policy_control=immersive.status=* écrit mais ignoré par REDMAGICOS : barre d'état toujours visible"
+                else "non appliqué — barre d'état visible",
+            )
+        }
+        return ModuleState.Ok(true, "barre d'état réellement masquée (aucune fenêtre de barre d'état visible)")
+    }
+}
+
+/** Liste ordonnée de tous les modules testés par le diagnostic. */
+val ALL_MODULES: List<IslandModule<*>> = listOf(
+    SdkModule,
+    OverlayModule,
+    ServiceModule,
+    OverlayAttachedModule,
+    AccessibilityOverlayModule,
+    ListenerAccessModule,
+    ListenerConnectedModule,
+    BlurModule,
+    RenderEffectModule,
+    ImmersiveModule,
+    TimeModule,
+    RefreshRateModule,
+    BatteryModule,
+    BluetoothModule,
+    AlarmModule,
+    RingerModule,
+    NetworkSpeedModule,
+    WifiModule,
+    SignalModule,
+    NotificationsModule,
+    MediaModule,
+)
