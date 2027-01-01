@@ -1,7 +1,6 @@
 name: Apply v1.1.0 payload
 # Récupère l'archive v1.1.0 préparée, vérifie son empreinte SHA-256, l'extrait à la racine,
-# puis pousse sur main. Ce workflow se supprime lui-même dans le commit.
-# URL temporaire (~1 h) ; si expirée : curl -F file=@.push110/payload.txz https://tmpfiles.org/api/v1/upload
+# puis pousse sur main. Les fichiers .github/workflows sont poussés séparément (jeton GitHub App).
 on:
   workflow_dispatch:
 
@@ -33,7 +32,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git rm -q .github/workflows/apply-v110.yml
+          git checkout HEAD -- .github/workflows/attach-assets.yml
           git add -A
+          git status --short | head -60
           git commit -m "v1.1.0 : refonte Apple, themes, arrangements, reglages (versionCode 5)"
           git push origin HEAD:main
