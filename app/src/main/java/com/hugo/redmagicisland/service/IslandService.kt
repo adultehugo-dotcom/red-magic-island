@@ -34,7 +34,11 @@ import androidx.core.content.ContextCompat
 import com.hugo.redmagicisland.R
 import com.hugo.redmagicisland.core.DisplayProof
 import com.hugo.redmagicisland.core.IslandState
+import com.hugo.redmagicisland.core.IslandWindowType
 import com.hugo.redmagicisland.core.Prefs
+import com.hugo.redmagicisland.core.computeDisplayVerdict
+import com.hugo.redmagicisland.core.planWindowTypes
+import com.hugo.redmagicisland.core.runOverlayPlan
 import com.hugo.redmagicisland.data.MediaCommand
 import com.hugo.redmagicisland.data.Repository
 import com.hugo.redmagicisland.overlay.IslandView
@@ -54,6 +58,10 @@ import com.hugo.redmagicisland.ui.MainActivity
  * - « Preuve d'affichage » réelle : attachement, visibilité, type de fenêtre, couches réelles,
  *   barre d'état réellement visible, dernière erreur d'ajout ;
  * - masquée quand l'écran est éteint ou verrouillé.
+ *
+ * v1.0.2 : toutes les fenêtres sont créées, mises à jour et retirées avec l'hôte renvoyé par
+ * [resolveHost] (OverlayHost = Context + WindowManager). En mode accessibilité, c'est le Context et
+ * le WindowManager d'IslandAccessibilityService (jeton d'accessibilité) ; en repli, ceux d'IslandService.
  */
 class IslandService : Service(), IslandView.Host {
 
@@ -131,10 +139,35 @@ class IslandService : Service(), IslandView.Host {
                 Repository.runDiagnostics()
             }
         }
+
+        /**
+         * Appelé par IslandAccessibilityService.onUnbind/onDestroy : retire tout de suite les fenêtres
+         * créées avec le WindowManager du service d'accessibilité, tant que son jeton est encore valide.
+         */
+        fun onAccessibilityDisconnecting() {
+            val action = Runnable { instance?.dropAccessibilityWindows() }
+            if (Looper.myLooper() == Looper.getMainLooper()) action.run()
+            else Handler(Looper.getMainLooper()).post(action)
+        }
+
+        /** État réel de la vue de l'île : existe, attachée, visible (isShown) et windowVisibility VISIBLE. */
+        fun isIslandWindowVisibleNow(): Boolean {
+            val i = instance ?: return false
+            val v = i.view ?: return false
+            return try {
+                v.isAttachedToWindow && v.isShown && v.windowVisibility == View.VISIBLE && v.width > 0 && v.height > 0
+            } catch (_: Throwable) {
+                false
+            }
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var wm: WindowManager
+    /** WindowManager d'IslandService : métriques, écoute du flou, et repli TYPE_APPLICATION_OVERLAY. */
+    private lateinit var appWm: WindowManager
+    /** WindowManager + Context qui ont créé les fenêtres actuelles (service d'accessibilité ou IslandService). */
+    private var winWm: WindowManager? = null
+    private var winCtx: Context? = null
     private var view: IslandView? = null
     private var islandParams: WindowManager.LayoutParams? = null
     private var outsideView: View? = null
@@ -165,7 +198,7 @@ class IslandService : Service(), IslandView.Host {
         instance = this
         appCtx = applicationContext
         Repository.init(this)
-        wm = getSystemService(WindowManager::class.java)
+        appWm = getSystemService(WindowManager::class.java)
         createChannels()
         Repository.onChange = { onDataChanged() }
         Repository.onBreakage = { broken -> postBreakageNotification(broken) }
@@ -183,7 +216,7 @@ class IslandService : Service(), IslandView.Host {
         } catch (_: Throwable) {
         }
         try {
-            wm.addCrossWindowBlurEnabledListener(blurListener)
+            appWm.addCrossWindowBlurEnabledListener(blurListener)
         } catch (_: Throwable) {
         }
         isRunning = true
@@ -239,7 +272,7 @@ class IslandService : Service(), IslandView.Host {
         } catch (_: Throwable) {
         }
         try {
-            wm.removeCrossWindowBlurEnabledListener(blurListener)
+            appWm.removeCrossWindowBlurEnabledListener(blurListener)
         } catch (_: Throwable) {
         }
         hideOverlay()
@@ -268,7 +301,7 @@ class IslandService : Service(), IslandView.Host {
         }
         forceBelowStatusBar = false
         lastAddError = null
-        if (view != null) hideOverlay()
+        if (view != null || winWm != null) hideOverlay()
         updateMetrics()
         if (shouldShow()) showOverlay()
         else updateDisplayProof()
@@ -306,19 +339,16 @@ class IslandService : Service(), IslandView.Host {
         }
     }
 
-    private val blurListener = java.util.function.Consumer<Boolean> { enabled ->
+    private val blurListener = java.util.function.Consumer<Boolean> { _ ->
         main.post {
-            view?.blurEnabled = enabled
-            islandParams?.let { p ->
-                if (enabled) p.flags = p.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                else p.flags = p.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-                view?.let { v -> try { wm.updateViewLayout(v, p) } catch (_: Throwable) {} }
-            }
+            val v = view ?: return@post
+            val p = islandParams ?: return@post
+            syncIslandBlur(v, p)
         }
     }
 
     private fun isBlurEnabled(): Boolean = try {
-        wm.isCrossWindowBlurEnabled
+        appWm.isCrossWindowBlurEnabled
     } catch (_: Throwable) {
         false
     }
@@ -354,7 +384,7 @@ class IslandService : Service(), IslandView.Host {
         var visibleStatusTop = -1
         var fromMetrics = false
         try {
-            val m = wm.currentWindowMetrics
+            val m = appWm.currentWindowMetrics
             screenW = m.bounds.width()
             screenH = m.bounds.height()
             val insets = m.windowInsets
@@ -401,15 +431,17 @@ class IslandService : Service(), IslandView.Host {
 
     // ------------------------------------------------------------------ fenêtres
 
-    private fun overlayFlags(blur: Boolean): Int {
-        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+    /**
+     * Flags de la fenêtre de l'île. FLAG_BLUR_BEHIND n'est JAMAIS posé ici : le flou système est
+     * ajouté après l'attachement réel par [syncIslandBlur], uniquement sur la petite fenêtre de l'île
+     * (jamais sur le masque ni sur la fenêtre de tap extérieur qui devient plein écran).
+     */
+    private fun overlayFlags(): Int =
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        if (blur) flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-        return flags
-    }
 
     private fun statusBarVisibleForMask(): Boolean {
         val probe = IslandAccessibilityService.probeWindows()
@@ -422,44 +454,73 @@ class IslandService : Service(), IslandView.Host {
         return statusBarVisibleHint ?: true
     }
 
+    /** Hôte (Context + WindowManager) à utiliser pour un type de fenêtre donné. */
+    private fun resolveHost(type: IslandWindowType): OverlayHost? = when (type) {
+        // Le WindowManager du service d'accessibilité, avec SON Context : lui seul porte le jeton d'accessibilité.
+        IslandWindowType.ACCESSIBILITY -> IslandAccessibilityService.host()
+        // Le WindowManager d'IslandService pour le repli TYPE_APPLICATION_OVERLAY.
+        IslandWindowType.APPLICATION -> OverlayHost(this, appWm, IslandWindowType.APPLICATION)
+    }
+
     private fun showOverlay() {
         if (view != null) return
         lastAddError = null
-        if (IslandAccessibilityService.connected) {
-            if (tryShowOverlay(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)) return
-            // Type accessibilité refusé : repli automatique sur l'overlay classique.
-            cleanupPartialWindows()
-        }
-        if (Settings.canDrawOverlays(this)) {
-            tryShowOverlay(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
-        } else {
+        val overlayAllowed = try { Settings.canDrawOverlays(this) } catch (_: Throwable) { false }
+        val plan = planWindowTypes(IslandAccessibilityService.connected, overlayAllowed)
+        val result = runOverlayPlan(
+            plan = plan,
+            hostFor = { type -> resolveHost(type) },
+            add = { type, host -> attemptAddWindows(type, host) },
+        )
+        lastAddError = result.error
+            ?: if (result.usedType == null) "Affichage par-dessus les autres applis non autorisé" else null
+        overlayAttached = view != null
+        if (result.usedType == null && overlayAllowed) {
             windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            overlayAttached = false
-            if (lastAddError == null) lastAddError = "Affichage par-dessus les autres applis non autorisé"
-            updateDisplayProof()
         }
+        updateDisplayProof()
+        if (view == null) scheduleRetry()
+    }
+
+    private val retryRunnable = Runnable {
+        if (view != null || !Prefs.islandEnabled || !shouldShow()) return@Runnable
+        showOverlay()
+    }
+
+    private fun scheduleRetry() {
+        main.removeCallbacks(retryRunnable)
+        if (Prefs.islandEnabled && shouldShow()) main.postDelayed(retryRunnable, 2500L)
     }
 
     /**
-     * Tente d'ajouter les fenêtres avec le type demandé. En cas d'échec (SecurityException…),
-     * retire tout ce qui a été ajouté et renvoie false : l'appelant peut alors se replier.
+     * Ajoute les fenêtres (masque, tap extérieur, île) avec le Context ET le WindowManager de [host].
+     * Toutes les vues sont créées avec host.context et ajoutées/retirées avec host.wm : en mode
+     * accessibilité, c'est le WindowManager du service d'accessibilité (jeton valide).
+     * En cas d'échec, retire ce qui a déjà été ajouté avec CE WindowManager puis relance l'exception
+     * pour que [runOverlayPlan] passe au repli TYPE_APPLICATION_OVERLAY.
      */
-    private fun tryShowOverlay(type: Int): Boolean {
-        windowType = type
+    private fun attemptAddWindows(type: IslandWindowType, host: OverlayHost): Boolean {
+        val paramsType = when (type) {
+            IslandWindowType.ACCESSIBILITY -> WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            IslandWindowType.APPLICATION -> WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        }
+        windowType = paramsType
         applyTopY()
-        val overStatus = type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && !forceBelowStatusBar
+        val overStatus = type == IslandWindowType.ACCESSIBILITY && !forceBelowStatusBar
+        val w = host.wm
+        val ctx = host.context
         var addedOutside = false
         var addedIsland = false
         var addedMask = false
+        winWm = w
+        winCtx = ctx
         try {
-            val blur = isBlurEnabled()
-
-            // 1) masque noir au-dessus de la vraie barre d'état (mode accessibilité seulement)
+            // 1) masque noir au-dessus de la vraie barre d'état (mode accessibilité seulement, JAMAIS de flou ici)
             if (overStatus && statusBarHeightPx > 0 && statusBarVisibleForMask()) {
-                val mv = StatusBarMaskView(this)
+                val mv = StatusBarMaskView(ctx)
                 val mp = WindowManager.LayoutParams(
                     screenW, statusBarHeightPx,
-                    type,
+                    paramsType,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -472,14 +533,15 @@ class IslandService : Service(), IslandView.Host {
                 mp.y = 0
                 mp.setTitle(MASK_TITLE)
                 mp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                wm.addView(mv, mp)
+                w.addView(mv, mp)
                 maskView = mv
                 maskParams = mp
                 addedMask = true
             }
 
-            // 2) fenêtre de tap extérieur, ajoutée AVANT l'île pour rester en dessous
-            val ov = View(this)
+            // 2) fenêtre de tap extérieur, ajoutée AVANT l'île pour rester en dessous (jamais de flou :
+            //    elle devient plein écran quand l'île est étirée)
+            val ov = View(ctx)
             ov.setBackgroundColor(0x00000000)
             ov.setOnTouchListener { _, e ->
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) onCollapse()
@@ -487,7 +549,7 @@ class IslandService : Service(), IslandView.Host {
             }
             val op = WindowManager.LayoutParams(
                 dp(2f), dp(2f),
-                type,
+                paramsType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -499,21 +561,22 @@ class IslandService : Service(), IslandView.Host {
             op.y = -dp(20f)
             op.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             op.setTitle("RedMagicIslandOutside")
-            wm.addView(ov, op)
+            w.addView(ov, op)
             outsideView = ov
             outsideParams = op
             outsideActive = false
             addedOutside = true
 
             // 3) fenêtre de l'île, de la taille exacte de la forme (+ marge d'ombre)
-            val v = IslandView(this)
+            val v = IslandView(ctx)
             v.host = this
-            v.blurEnabled = blur
+            // Le flou n'est activé qu'APRÈS l'attachement réel (syncIslandBlur), sur cette petite fenêtre seulement.
+            v.blurEnabled = false
             v.expandedWidthPx = (screenW - dp(22f)).toFloat()
             val p = WindowManager.LayoutParams(
                 dp(126f), dp(50f),
-                type,
-                overlayFlags(blur),
+                paramsType,
+                overlayFlags(),
                 PixelFormat.TRANSLUCENT,
             )
             p.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -521,11 +584,7 @@ class IslandService : Service(), IslandView.Host {
             p.y = topY
             p.setTitle(ISLAND_TITLE)
             p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            try {
-                p.blurBehindRadius = dp(9f)
-            } catch (_: Throwable) {
-            }
-            wm.addView(v, p)
+            w.addView(v, p)
             islandParams = p
             view = v
             addedIsland = true
@@ -535,52 +594,121 @@ class IslandService : Service(), IslandView.Host {
             v.snapshot = Repository.snapshot.value
             v.media = Repository.media.value
             v.setState(IslandState.COLLAPSED, animate = false)
+            main.post { if (view === v) syncIslandBlur(v, p) }
             scheduleVerification()
             return true
         } catch (t: Throwable) {
-            // FRAGILE-OS: refus d'ajout de fenêtre (app-op d'accessibilité absent, permission retirée…).
+            // FRAGILE-OS: refus d'ajout (jeton invalide, app-op absente, permission retirée…).
+            // On retire uniquement avec le WindowManager qui a servi aux ajouts (w), jamais avec l'autre.
             try {
-                if (addedIsland) view?.let { wm.removeView(it) }
+                if (addedIsland) view?.let { w.removeView(it) }
             } catch (_: Throwable) {
             }
             view = null
             islandParams = null
-            if (addedOutside) removeOutsideWindow()
+            if (addedOutside) {
+                outsideView?.let { try { w.removeView(it) } catch (_: Throwable) {} }
+                outsideView = null
+                outsideParams = null
+                outsideActive = false
+            }
             if (addedMask) {
-                maskView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+                maskView?.let { try { w.removeView(it) } catch (_: Throwable) {} }
                 maskView = null
                 maskParams = null
             }
             overlayAttached = false
-            val label = if (type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) "TYPE_ACCESSIBILITY_OVERLAY" else "TYPE_APPLICATION_OVERLAY"
-            lastAddError = "$label refusé : ${t.javaClass.simpleName}" + (t.message?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
-            updateDisplayProof()
-            return false
+            if (winWm === w) {
+                winWm = null
+                winCtx = null
+            }
+            throw t
         }
     }
 
-    /** Nettoie d'éventuelles fenêtres restantes après un échec partiel (sans toucher au diagnostic). */
+    /**
+     * Flou d'arrière-plan système : uniquement sur la petite fenêtre de l'île, après attachement réel.
+     * Jamais sur le masque (bande barre d'état), jamais sur la fenêtre de tap extérieur (plein écran),
+     * et jamais si la fenêtre de l'île dépasse la taille d'une île (garde-fou contre un flou plein écran).
+     */
+    private fun syncIslandBlur(v: IslandView, p: WindowManager.LayoutParams) {
+        val w = winWm ?: return
+        if (view !== v || islandParams !== p) return
+        if (!v.isAttachedToWindow || v.windowVisibility != View.VISIBLE) return
+        val smallWindow = p.width in 1..screenW && p.height in 1..dp(140f)
+        val want = smallWindow && isBlurEnabled()
+        var changed = false
+        val hasFlag = (p.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
+        if (want && !hasFlag) {
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            changed = true
+        }
+        if (!want && hasFlag) {
+            p.flags = p.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            changed = true
+        }
+        val radius = if (want) dp(9f).coerceAtMost(dp(18f)) else 0
+        if (p.blurBehindRadius != radius) {
+            try {
+                p.blurBehindRadius = radius
+                changed = true
+            } catch (_: Throwable) {
+            }
+        }
+        if (v.blurEnabled != want) v.blurEnabled = want
+        if (changed) {
+            try {
+                w.updateViewLayout(v, p)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /** Retire les fenêtres créées avec le WindowManager du service d'accessibilité (déconnexion). */
+    private fun dropAccessibilityWindows() {
+        if (windowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) return
+        hideOverlay()
+        windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        updateDisplayProof()
+    }
+
+    /** Nettoie les fenêtres restantes avec le WindowManager qui les a créées (winWm), puis l'oublie. */
     private fun cleanupPartialWindows() {
-        view?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+        val w = winWm
+        view?.let { v ->
+            islandParams?.let { p ->
+                p.flags = p.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                try {
+                    p.blurBehindRadius = 0
+                } catch (_: Throwable) {
+                }
+            }
+            if (w != null) try { w.removeView(v) } catch (_: Throwable) {}
+        }
         view = null
         islandParams = null
         removeOutsideWindow()
-        maskView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+        maskView?.let { mv -> if (w != null) try { w.removeView(mv) } catch (_: Throwable) {} }
         maskView = null
         maskParams = null
+        winWm = null
+        winCtx = null
         overlayAttached = false
     }
 
     private fun hideOverlay() {
         verificationGeneration++
+        main.removeCallbacks(retryRunnable)
         cleanupPartialWindows()
     }
 
     private fun removeOutsideWindow() {
         outsideView?.let { ov ->
-            try {
-                wm.removeView(ov)
-            } catch (_: Throwable) {
+            winWm?.let { w ->
+                try {
+                    w.removeView(ov)
+                } catch (_: Throwable) {
+                }
             }
         }
         outsideView = null
@@ -591,12 +719,13 @@ class IslandService : Service(), IslandView.Host {
     private fun updateMaskWindow() {
         val mv = maskView ?: return
         val mp = maskParams ?: return
+        val w = winWm ?: return
         val h = statusBarHeightPx.coerceAtLeast(1)
         if (mp.width != screenW || mp.height != h) {
             mp.width = screenW
             mp.height = h
             try {
-                wm.updateViewLayout(mv, mp)
+                w.updateViewLayout(mv, mp)
             } catch (_: Throwable) {
             }
         }
@@ -624,7 +753,7 @@ class IslandService : Service(), IslandView.Host {
                 op.width = dp(2f); op.height = dp(2f)
                 op.x = -dp(20f); op.y = -dp(20f)
             }
-            wm.updateViewLayout(ov, op)
+            winWm?.updateViewLayout(ov, op)
         } catch (_: Throwable) {
         }
     }
@@ -685,40 +814,30 @@ class IslandService : Service(), IslandView.Host {
             else -> "indisponible — ${probe.source}"
         }
 
-        val islandLayer = probe.islandLayer
-        val statusLayer = probe.statusBarLayer
-        val above: Boolean? = if (islandLayer != null && statusLayer != null) islandLayer > statusLayer else null
-
-        val typeName = when (windowType) {
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> "TYPE_ACCESSIBILITY_OVERLAY (accessibilité)"
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY -> "TYPE_APPLICATION_OVERLAY (classique)"
-            else -> "aucune"
+        val type: IslandWindowType? = when (windowType) {
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> IslandWindowType.ACCESSIBILITY
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY -> IslandWindowType.APPLICATION
+            else -> null
         }
-        val overStatus = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && !forceBelowStatusBar
-        val placement = when {
-            v == null -> when {
-                !Prefs.islandEnabled -> "île désactivée (aucune fenêtre)"
-                lastAddError != null -> "échec d'affichage : $lastAddError"
-                else -> "aucune fenêtre (île masquée ou service arrêté)"
-            }
-            !attached -> "fenêtre non attachée"
-            overStatus && above == false ->
-                "SOUS la barre d'état (couche île $islandLayer ≤ couche barre $statusLayer)"
-            overStatus -> buildString {
-                append("au-dessus de la barre d'état (accessibilité")
-                if (above == true) append(", couche $islandLayer > $statusLayer")
-                append(")")
-                if (statusVisible == false) append(" — barre d'état déjà masquée par le système")
-                else if (maskView != null) append(" — barre réelle recouverte par un masque noir")
-            }
-            windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && forceBelowStatusBar ->
-                "sous la barre d'état (repli vérifié : la fenêtre d'accessibilité reste sous la barre)"
-            else -> if (statusVisible == false) "en haut de l'écran (barre d'état masquée par le système)"
-            else "sous la barre d'état (repli visible, pas par-dessus)"
-        }
+        // Verdict honnête : « au-dessus de la barre d'état » n'est vrai que si les DEUX couches sont mesurées
+        // par le service d'accessibilité ET que la vue de l'île est réellement attachée et visible.
+        val verdict = computeDisplayVerdict(
+            islandEnabled = Prefs.islandEnabled,
+            hasView = v != null,
+            attached = attached,
+            shown = shown,
+            windowVisibility = vis,
+            type = type,
+            forceBelowStatusBar = forceBelowStatusBar,
+            lastError = lastAddError,
+            statusBarVisible = statusVisible,
+            islandLayer = probe.islandLayer,
+            statusBarLayer = probe.statusBarLayer,
+            hasMask = maskView != null,
+        )
 
         displayProof = DisplayProof(
-            windowType = if (v != null) typeName else "aucune",
+            windowType = verdict.typeLabel,
             accessibilityConnected = IslandAccessibilityService.connected,
             attached = attached,
             shown = shown,
@@ -732,15 +851,18 @@ class IslandService : Service(), IslandView.Host {
             policyControl = readPolicyControl(),
             statusBarVisible = statusVisible,
             statusBarSource = statusSource,
-            islandLayer = islandLayer,
-            statusBarLayer = statusLayer,
-            aboveStatusBar = above,
-            placement = placement,
+            islandLayer = probe.islandLayer,
+            statusBarLayer = probe.statusBarLayer,
+            aboveStatusBar = verdict.aboveStatusBar,
+            placement = verdict.placement,
+            windowLive = verdict.windowLive,
+            probeRaw = probe.raw,
         )
 
         // Repli vérifié : si la fenêtre d'accessibilité est réellement SOUS une barre d'état visible,
         // on refait la fenêtre placée sous la barre d'état pour que l'île reste visible.
-        if (overStatus && above == false && statusVisible == true && v != null && !forceBelowStatusBar) {
+        val overStatus = type == IslandWindowType.ACCESSIBILITY && !forceBelowStatusBar
+        if (overStatus && verdict.windowLive && verdict.aboveStatusBar == false && statusVisible == true && !forceBelowStatusBar) {
             main.post {
                 if (view == null) return@post
                 forceBelowStatusBar = true
@@ -750,6 +872,12 @@ class IslandService : Service(), IslandView.Host {
                 updateDisplayProof()
                 Repository.runDiagnostics()
             }
+        }
+        // Le diagnostic (module « Fenêtre de l'île affichée ») est recalculé tout de suite avec cette preuve :
+        // il ne peut plus rester vert alors que la fenêtre n'existe plus.
+        try {
+            Repository.runDiagnostics()
+        } catch (_: Throwable) {
         }
     }
 
@@ -771,16 +899,23 @@ class IslandService : Service(), IslandView.Host {
             p.y = topY
             changed = true
         }
-        if (p.blurBehindRadius != blurRadiusPx) {
-            try {
-                p.blurBehindRadius = blurRadiusPx
-            } catch (_: Throwable) {
+        // Le rayon de flou n'est ajusté que si le flou système est réellement actif sur cette petite fenêtre.
+        val blurOn = (p.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0 &&
+            v.isAttachedToWindow && p.height in 1..dp(140f)
+        if (blurOn) {
+            val r = blurRadiusPx.coerceIn(0, dp(18f))
+            if (p.blurBehindRadius != r) {
+                try {
+                    p.blurBehindRadius = r
+                } catch (_: Throwable) {
+                }
+                changed = true
             }
-            changed = true
         }
         if (changed) {
+            val w = winWm ?: return
             try {
-                wm.updateViewLayout(v, p)
+                w.updateViewLayout(v, p)
             } catch (_: Throwable) {
             }
         }
