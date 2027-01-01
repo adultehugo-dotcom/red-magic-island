@@ -20,9 +20,8 @@ jobs:
           echo "DL=$DL"
           curl -L --fail -A "Mozilla/5.0" -o /tmp/rmi13.tar.xz "$DL"
           ls -l /tmp/rmi13.tar.xz
-          file /tmp/rmi13.tar.xz
-          tar -xJf /tmp/rmi13.tar.xz -C .
-          rm -f .github/workflows/sync-v13.yml
+          tar -xJf /tmp/rmi13.tar.xz -C . --exclude='.github' --exclude='./.github'
+          rm -rf .github/workflows/sync-v13.yml
           git add -A
           git -c user.name="Red Magic Bot" -c user.email="bot@users.noreply.github.com" commit -m "v1.3.0: corrections video test (bande+rangee, doublons, animations Apple)"
           git push origin HEAD:main
