@@ -25,29 +25,91 @@ object DemoData {
     private const val TITLE = "Rebel Yell"
     private const val ARTIST = "Billy Idol"
 
+    // Notifications de démo : la première simule une arrivée (auto-étirement de l'île).
+    private val BASE_NOTIFS = listOf(
+        Triple("Messages", "Tu viens ce soir ? J'ai réservé pour 20 h, dis-moi si tu es là.", 0xFF34C759.toInt()),
+        Triple("Gmail", "Facture de janvier — ton abonnement RedMagic Cloud a été renouvelé.", 0xFFEA4335.toInt()),
+        Triple("Agenda", "Réunion 14 h — point projet salle 2, dans 25 minutes.", 0xFF0A84FF.toInt()),
+    )
+    private val EXTRA_NOTIFS = listOf(
+        Triple("Messages", "Hugo : la nouvelle version de l'île est prête à tester.", 0xFF34C759.toInt()),
+        Triple("Spotify", "Nouveautés de la semaine : ta playlist est prête.", 0xFF1DB954.toInt()),
+    )
+    private var extraCount = 0
+
     @Volatile var demoPlaying: Boolean = true
     @Volatile var demoPositionBaseMs: Long = 42_000L
     @Volatile var demoPositionSetAt: Long = SystemClock.elapsedRealtime()
 
     @Volatile private var coverCache: Bitmap? = null
+    @Volatile private var notifCache: List<ActiveNotification>? = null
 
     fun reset() {
         demoPlaying = true
         demoPositionBaseMs = 42_000L
         demoPositionSetAt = SystemClock.elapsedRealtime()
+        extraCount = 0
+        notifCache = null
+    }
+
+    /** Ajoute une notification de démo en tête et renvoie la nouvelle liste. */
+    fun addDemoNotification(ctx: Context): List<ActiveNotification> {
+        extraCount++
+        val extra = EXTRA_NOTIFS[(extraCount - 1) % EXTRA_NOTIFS.size]
+        val existing = notifications(ctx)
+        val key = "demo:extra$extraCount"
+        val added = ActiveNotification(
+            key = key,
+            packageName = "demo",
+            appLabel = extra.first,
+            title = extra.first,
+            text = extra.second,
+            smallIcon = ContextCompat.getDrawable(ctx, R.drawable.ic_bell),
+            badgeLetter = extra.first.take(1),
+            badgeColor = extra.third,
+            actions = listOf(NotifAction("Ouvrir"), NotifAction("Marquer lu")),
+            whenMs = SystemClock.elapsedRealtime(),
+            ongoing = false,
+        )
+        val list = listOf(added) + existing
+        notifCache = list
+        return list
+    }
+
+    fun notifications(ctx: Context): List<ActiveNotification> {
+        notifCache?.let { return it }
+        val icons = listOf(R.drawable.ic_bell, R.drawable.ic_bell, R.drawable.ic_alarm)
+        val list = BASE_NOTIFS.mapIndexed { i, (app, text, color) ->
+            ActiveNotification(
+                key = "demo:$i",
+                packageName = "demo",
+                appLabel = app,
+                title = when (i) {
+                    0 -> "Léa"
+                    1 -> "Facture de janvier"
+                    else -> "Réunion 14 h"
+                },
+                text = text,
+                smallIcon = ContextCompat.getDrawable(ctx, icons[i % icons.size]),
+                badgeLetter = app.take(1),
+                badgeColor = color,
+                actions = if (i == 0) listOf(NotifAction("Répondre"), NotifAction("Ouvrir")) else emptyList(),
+                whenMs = 1_700_000_000_000L - i * 60_000L,
+                ongoing = false,
+            )
+        }
+        notifCache = list
+        return list
     }
 
     fun snapshot(ctx: Context): StatusSnapshot {
-        val glyphs = listOf(
-            NotifGlyph("demo_bell", ContextCompat.getDrawable(ctx, R.drawable.ic_bell)),
-            NotifGlyph("demo_music", ContextCompat.getDrawable(ctx, R.drawable.ic_music)),
-            NotifGlyph("demo_alarm", ContextCompat.getDrawable(ctx, R.drawable.ic_alarm)),
-        )
+        val list = notifications(ctx)
+        val glyphs = list.take(3).map { NotifGlyph(it.key, it.smallIcon) }
         return StatusSnapshot(
             time = TIME,
             refreshRate = REFRESH,
             notifGlyphs = glyphs,
-            notifOverflow = 0,
+            notifOverflow = (list.size - 3).coerceAtLeast(0),
             bluetooth = true,
             alarm = true,
             ringer = RingerMode.VIBRATE,
@@ -67,6 +129,7 @@ object DemoData {
         val c = Canvas(bmp)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val s = size.toFloat()
+        // Fond noir + éclat de lumière rouge/orange
         c.drawColor(Color.BLACK)
         p.shader = RadialGradient(
             s * 0.50f, s * 0.46f, s * 0.66f,
@@ -74,6 +137,7 @@ object DemoData {
             floatArrayOf(0f, 0.22f, 0.48f, 0.82f, 1f), Shader.TileMode.CLAMP,
         )
         c.drawRect(0f, 0f, s, s, p)
+        // Rayons
         p.shader = null
         val ray = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x30FFE2A0 }
         for (i in 0 until 22) {
@@ -88,6 +152,7 @@ object DemoData {
             c.drawPath(path, ray)
             c.restore()
         }
+        // Silhouette de guitare électrique
         val g = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF090404.toInt() }
         c.save()
         c.rotate(18f, s * 0.5f, s * 0.56f)
@@ -96,11 +161,13 @@ object DemoData {
         c.drawRect(s * 0.515f, s * 0.10f, s * 0.555f, s * 0.52f, g)
         c.drawRect(s * 0.495f, s * 0.06f, s * 0.575f, s * 0.115f, g)
         c.restore()
+        // Vignette
         p.shader = RadialGradient(
             s * 0.5f, s * 0.5f, s * 0.72f,
             intArrayOf(0x00000000, 0x00000000, 0xCC000000.toInt()), floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP,
         )
         c.drawRect(0f, 0f, s, s, p)
+        // Grain
         val rnd = Random(1248)
         val grain = Paint().apply { strokeWidth = 1f }
         for (i in 0 until 900) {
@@ -110,6 +177,7 @@ object DemoData {
             val y = rnd.nextFloat() * s
             c.drawPoint(x, y, grain)
         }
+        // Reflet diagonal
         p.shader = LinearGradient(0f, 0f, s, s, intArrayOf(0x22FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x14FFFFFF), floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, s, s, p)
         coverCache = bmp

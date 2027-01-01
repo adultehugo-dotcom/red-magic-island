@@ -63,7 +63,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.hugo.redmagicisland.core.DemoData
+import com.hugo.redmagicisland.core.IslandArrangement
+import com.hugo.redmagicisland.core.IslandSize
 import com.hugo.redmagicisland.core.IslandState
+import com.hugo.redmagicisland.core.IslandTheme
 import com.hugo.redmagicisland.core.ModuleDiag
 import com.hugo.redmagicisland.core.Prefs
 import com.hugo.redmagicisland.core.StatusMode
@@ -197,7 +200,7 @@ private fun HomeTab(refresh: Int, onRefresh: () -> Unit, goTo: (Int) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("Red Magic Island", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Texte)
-        Text("Dynamic Island en verre liquide pour ton RedMagic 11 Pro.", color = TexteDoux, fontSize = 15.sp)
+        Text("Dynamic Island noir opaque façon Apple, avec thèmes et arrangements, pour ton RedMagic 11 Pro.", color = TexteDoux, fontSize = 15.sp)
 
         if (broken.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF3A1418)).padding(14.dp)) {
@@ -259,13 +262,23 @@ private fun HomeTab(refresh: Int, onRefresh: () -> Unit, goTo: (Int) -> Unit) {
                     onRefresh()
                 })
             }
+            if (demo) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        Repository.pushDemoNotification(ctx)
+                        onRefresh()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Simuler une notification (étire l'île 4 s)", color = Accent, fontSize = 13.sp) }
+            }
             message?.let { Text(it, color = Orange, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
         }
 
         CarteCol {
-            Text("Aperçu du verre (3 états)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
+            Text("Aperçu en direct", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(10.dp))
-            IslandPreview(ctx)
+            IslandPreview(ctx, refresh)
         }
 
         CarteCol {
@@ -288,42 +301,66 @@ private fun HomeTab(refresh: Int, onRefresh: () -> Unit, goTo: (Int) -> Unit) {
 }
 
 @Composable
-private fun IslandPreview(ctx: Context) {
+private fun IslandPreview(ctx: Context, refresh: Int) {
     var pvState by remember { mutableStateOf(IslandState.COLLAPSED) }
-    var pvFrac by remember { mutableStateOf(0.2f) }
-    val snap = remember { DemoData.snapshot(ctx) }
-    val backdrop = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(22.dp))
-        .background(Brush.linearGradient(listOf(Color(0xFF13203C), Color(0xFF3A1B52), Color(0xFF080A10))))
+    var pvFrac by remember { mutableStateOf(0f) }
+    var pvTwo by remember { mutableStateOf(false) }
+    val theme = remember(refresh) { Prefs.theme }
+    val arrangement = remember(refresh) { Prefs.arrangement }
+    val sizeChoice = remember(refresh) { Prefs.islandSize }
+    val rim = remember(refresh) { Prefs.rimThicknessDp }
+    val snap = remember(refresh) { DemoData.snapshot(ctx) }
+    val notifs = remember(refresh) { DemoData.notifications(ctx) }
+    val backdrop = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(22.dp))
+        .background(Brush.linearGradient(listOf(Color(0xFFE8EEF7), Color(0xFFB9C7DC), Color(0xFF7F93AE))))
 
     Box(backdrop) {
         Canvas(Modifier.fillMaxSize()) {
-            drawCircle(Color(0x77FF7A59), radius = size.width * 0.22f, center = Offset(size.width * 0.16f, size.height * 0.34f))
-            drawCircle(Color(0x665AC8FA), radius = size.width * 0.20f, center = Offset(size.width * 0.84f, size.height * 0.70f))
-            drawCircle(Color(0x44FFFFFF), radius = size.width * 0.10f, center = Offset(size.width * 0.56f, size.height * 0.22f))
+            drawCircle(Color(0xCCFF7A59), radius = size.width * 0.22f, center = Offset(size.width * 0.16f, size.height * 0.60f))
+            drawCircle(Color(0xCC5AC8FA), radius = size.width * 0.20f, center = Offset(size.width * 0.84f, size.height * 0.78f))
+            drawCircle(Color(0x66FFFFFF), radius = size.width * 0.10f, center = Offset(size.width * 0.56f, size.height * 0.30f))
         }
+        // Texte blanc sous l'île : prouve qu'il ne se lit jamais à travers la capsule.
+        Text(
+            "Aide\nUtiliser l'île",
+            color = Texte,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 14.dp, top = 70.dp),
+        )
         AndroidView(
-            factory = { c -> IslandView(c).apply { previewMode = true; host = null } },
+            factory = { c -> IslandView(c).apply { previewMode = true; host = null; shaderEnabled = false } },
             modifier = Modifier.fillMaxSize(),
             update = { v ->
                 v.previewMode = true
+                v.shaderEnabled = false
                 v.snapshot = snap
                 v.media = DemoData.media(ctx)
+                v.notifications = notifs
+                v.theme = theme
+                v.arrangement = arrangement
+                v.sizeScale = sizeChoice.scale
+                v.rimThicknessDp = rim
                 v.blurEnabled = false
+                v.previewTwoIslands = pvTwo
                 v.previewState = pvState
                 v.previewExpansion = pvFrac
                 v.refreshData()
             },
         )
     }
-    Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SmallBtn("Repliée", Modifier.weight(1f)) { pvState = IslandState.COLLAPSED; pvFrac = 0f }
-        SmallBtn("Barre d'état", Modifier.weight(1f)) { pvState = IslandState.STATUS; pvFrac = 1f }
-        SmallBtn("Musique", Modifier.weight(1f)) { pvState = IslandState.MEDIA; pvFrac = 1f }
-        SmallBtn("50 %", Modifier.weight(1f)) { if (pvState == IslandState.COLLAPSED) pvState = IslandState.STATUS; pvFrac = 0.5f }
+    Spacer(Modifier.height(8.dp))
+    Text("${theme.label} · ${arrangement.label} · ${sizeChoice.label}", color = Texte, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        SmallBtn("Repliée", Modifier.weight(1f)) { pvState = IslandState.COLLAPSED; pvFrac = 0f; pvTwo = false }
+        SmallBtn("Barre", Modifier.weight(1f)) { pvState = IslandState.STATUS; pvFrac = 1f; pvTwo = false }
+        SmallBtn("Média", Modifier.weight(1f)) { pvState = IslandState.MEDIA; pvFrac = 1f; pvTwo = false }
+        SmallBtn("Notif", Modifier.weight(1f)) { pvState = IslandState.NOTIFICATION; pvFrac = 1f; pvTwo = false }
+        SmallBtn("Deux îles", Modifier.weight(1.2f)) { pvState = IslandState.MEDIA; pvFrac = 1f; pvTwo = true }
     }
     Spacer(Modifier.height(6.dp))
-    Text("Aperçu avec les données de démo. Dans l'appli, le flou d'arrière-plan réel vient du système.", color = TexteDoux, fontSize = 12.sp)
+    Text("Aperçu avec les données de démo, sur fond clair et texte blanc (rien ne doit se lire à travers).", color = TexteDoux, fontSize = 12.sp)
 }
 
 // =================================================================================================
@@ -344,6 +381,13 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
     val phone = SystemActions.hasPhoneState(ctx)
     val bt = SystemActions.hasBluetoothConnect(ctx)
     val mode = remember(refresh) { mutableStateOf(Prefs.statusMode) }
+    var styleVersion by remember { mutableIntStateOf(0) }
+    val theme = remember(refresh, styleVersion) { Prefs.theme }
+    val arrangement = remember(refresh, styleVersion) { Prefs.arrangement }
+    val size = remember(refresh, styleVersion) { Prefs.islandSize }
+    val rim = remember(refresh, styleVersion) { Prefs.rimThicknessDp }
+    val haptic = remember(refresh, styleVersion) { Prefs.hapticEnabled }
+    val autoHideFs = remember(refresh, styleVersion) { Prefs.autoHideFullscreen }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onRefresh() }
 
@@ -352,6 +396,71 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("Réglages", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Texte)
+
+        CarteCol {
+            Text("Apparence et disposition", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
+            Spacer(Modifier.height(2.dp))
+            Text("Chaque choix est mémorisé et appliqué tout de suite à l'île réelle. L'aperçu en bas montre les 5 états.", color = TexteDoux, fontSize = 12.sp)
+
+            Spacer(Modifier.height(8.dp))
+            Text("Thème d'apparence", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            IslandTheme.values().forEach { th ->
+                ModeLine(th.label, th.desc, theme == th) {
+                    Prefs.theme = th; styleVersion++; IslandService.onStyleChanged(); onRefresh()
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Text("Arrangement de la zone haute", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            IslandArrangement.values().forEach { ar ->
+                ModeLine(ar.label, ar.desc, arrangement == ar) {
+                    Prefs.arrangement = ar; styleVersion++; IslandService.onStyleChanged(); onRefresh()
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text("Taille de l'île", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IslandSize.values().forEach { sz ->
+                    ChoiceChip(sz.label, size == sz, Modifier.weight(1f)) {
+                        Prefs.islandSize = sz; styleVersion++; IslandService.onStyleChanged(); onRefresh()
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text("Épaisseur du liseré", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf(0.8f to "Fine", 1.1f to "Normale", 1.6f to "Épaisse", 2.2f to "Très ép.").forEach { (v, lbl) ->
+                    ChoiceChip(lbl, kotlin.math.abs(rim - v) < 0.06f, Modifier.weight(1f)) {
+                        Prefs.rimThicknessDp = v; styleVersion++; IslandService.onStyleChanged(); onRefresh()
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            SwitchRow(
+                "Retour haptique",
+                "Léger retour au toucher à l'ouverture et à la fermeture de l'île.",
+                haptic,
+            ) { on ->
+                Prefs.hapticEnabled = on; styleVersion++; IslandService.onStyleChanged(); onRefresh()
+            }
+            SwitchRow(
+                "Masquer l'île en plein écran",
+                "Jeu, vidéo ou plein écran immersif : l'île s'efface, puis revient à la sortie. Détecté par les fenêtres du service d'accessibilité (barre d'état absente + appli plein écran), sans lire aucun texte. Si la détection se trompe, désactive cette option pour garder l'île ; l'action « Masquer » de la notification reste un masquage manuel.",
+                autoHideFs,
+            ) { on ->
+                Prefs.autoHideFullscreen = on; styleVersion++; IslandService.onStyleChanged(); onRefresh()
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text("Aperçu en direct", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            StylePreview(ctx, theme, arrangement, size, rim, refresh, styleVersion)
+        }
 
         CarteCol {
             Text("1. Autorisations indispensables", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
@@ -403,8 +512,8 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
                 "Mesuré sur ton RedMagic 11 Pro (REDMAGICOS11.5.9MR1_EA) : la fenêtre d'overlay classique " +
                     "(TYPE_APPLICATION_OVERLAY) est dessinée SOUS la barre d'état, et policy_control=immersive.status=* " +
                     "est ignoré par SystemUI. L'appli utilise donc un service d'accessibilité : il autorise une fenêtre " +
-                    "TYPE_ACCESSIBILITY_OVERLAY (couche 31, au-dessus de la barre d'état) et verrouille la vraie barre " +
-                    "d'état sous un masque noir quand l'île est visible (trou transparent sous le verre pour le flou). " +
+                    "TYPE_ACCESSIBILITY_OVERLAY (couche 31, au-dessus de la barre d'état) et recouvre la vraie barre " +
+                    "d'état par un masque NOIR OPAQUE #000000 plein écran (hauteur exacte de la barre, aucun trou) : une seule rangée d'icônes, celle de l'île. " +
                     "Si ce type de fenêtre est refusé, l'appli se replie automatiquement sur l'overlay classique placé " +
                     "SOUS la barre d'état : l'île reste visible, mais pas par-dessus.",
                 color = TexteDoux, fontSize = 14.sp,
@@ -620,12 +729,17 @@ private fun AideTab() {
             Text("Utiliser l'île", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(6.dp))
             listOf(
-                "Repliée, l'île est une petite capsule de verre, sans aucun texte ni icône (au plus une mini pochette si une musique joue).",
-                "Un appui l'étire sur place : barre d'état (heure, 144Hz, notifications, Bluetooth, alarme, vibreur, vitesse réseau, Wi-Fi, signal, batterie) ou carte musique si un lecteur joue.",
-                "Re-appui sur l'île, glissement vers le haut, ou appui n'importe où ailleurs sur l'écran : l'île se replie.",
-                "Carte musique : lecture/pause, précédent, suivant, barre de progression (appui ou glissement pour avancer). La cloche en haut à droite bascule vers la barre d'état.",
+                "Repliée, l'île est une petite capsule noire opaque, sans aucun texte ni icône (au plus une mini pochette si une musique joue).",
+                "Un appui l'étire sur place : barre d'état (heure, fréquence, notifications, Bluetooth, alarme, vibreur, vitesse réseau, Wi-Fi, signal, batterie), carte média si un lecteur joue, ou carte notification selon l'arrangement choisi.",
+                "Re-appui sur l'île, glissement vers le haut, ou appui n'importe où ailleurs sur l'écran : l'île se replie. Retour haptique léger à l'ouverture et à la fermeture (désactivable dans Réglages).",
+                "Carte musique : lecture/pause, précédent, suivant, barre de progression (appui ou glissement pour avancer). En mode large, la cloche bascule vers la barre d'état ; sinon un appui sur la carte le fait.",
+                "Carte notification : icône de l'appli, nom, titre, extrait et actions si la notification en fournit (Répondre, Ouvrir…). Elle s'affiche seule quelques secondes à l'arrivée d'une notification, puis l'île se replie. Les autres notifications s'empilent en points ou en « +N ».",
+                "Arrangement « Deux îles » : la pilule porte une activité, un cercle détaché porte la seconde. Un glissement horizontal (ou un appui sur le cercle) passe de l'une à l'autre.",
+                "Thèmes dans Réglages : « Noir Apple » (noir profond opaque, liseré net, texte blanc — défaut), « Verre » (verre noir profond, réfraction de bord, reflets discrets), « Néon » (corps noir, bord et accents cyan/violet, texte blanc).",
+                "Arrangements dans Réglages : « Barre noire intégrée », « Île seule » (les icônes de la bande se réduisent en points quand l'île s'étire), « Priorité notifications », « Deux îles ». Taille de l'île et épaisseur du liseré réglables, avec aperçu en direct.",
+                "Plein écran (jeu, vidéo, immersif) : l'île se masque automatiquement et revient à la sortie. Option « Masquer l'île en plein écran » dans Réglages pour la garder.",
                 "La notification « Red Magic Island » permet de masquer, afficher ou arrêter l'île sans ouvrir l'appli.",
-                "L'île disparaît quand l'écran est éteint ou verrouillé, et se replace en rotation.",
+                "L'île disparaît quand l'écran est éteint ou verrouillé, et se replace en rotation. La barre d'état réelle est toujours recouverte par un masque noir opaque : une seule rangée d'icônes à l'écran, celle de l'île.",
             ).forEach { Text("• $it", color = TexteDoux, fontSize = 14.sp, modifier = Modifier.padding(vertical = 3.dp)) }
         }
         CarteCol {
@@ -641,11 +755,10 @@ private fun AideTab() {
             Text("Limites connues", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(6.dp))
             Text(
-                "• Le flou réel de l'arrière-plan dépend du système : si RedMagic OS le coupe (économie de batterie, mode jeu), " +
-                    "l'île garde son verre dessiné (dégradés, réfraction, liserés, reflets, grain) mais sans flou derrière.\n" +
-                    "• La réfraction du shader agit sur le verre et son contenu, pas sur une copie des pixels des autres applis " +
-                    "(cela demanderait une capture d'écran permanente, gourmande en batterie).\n" +
-                    "• Le mode immersif demande une commande adb une seule fois.",
+                "• Aucun flou d'arrière-plan système n'est utilisé : le thème « Verre » dessine sa réfraction de bord par shader AGSL sur son propre contenu, sans jamais laisser lire l'appli derrière.\n" +
+                    "• La détection du plein écran se base sur les fenêtres du service d'accessibilité (barre d'état absente + appli plein écran) ; si une appli cache sa barre sans être en plein écran, désactive l'option dans Réglages.\n" +
+                    "• La carte notification lit le titre, le texte et les actions fournis par les notifications ; certaines applis masquent leur contenu tant que l'écran est verrouillé.\n" +
+                    "• Le mode immersif système (policy_control) reste ignoré par REDMAGICOS : le masque noir de l'île est la solution, pas policy_control.",
                 color = TexteDoux, fontSize = 14.sp,
             )
         }
@@ -653,8 +766,97 @@ private fun AideTab() {
 }
 
 // =================================================================================================
+// Aperçu des réglages (thème, arrangement, taille, liseré)
+// =================================================================================================
+
+@Composable
+private fun StylePreview(
+    ctx: Context,
+    theme: IslandTheme,
+    arrangement: IslandArrangement,
+    sizeChoice: IslandSize,
+    rim: Float,
+    refresh: Int,
+    styleVersion: Int,
+) {
+    var pvState by remember(styleVersion, refresh) { mutableStateOf(IslandState.COLLAPSED) }
+    var pvFrac by remember(styleVersion, refresh) { mutableStateOf(0f) }
+    var pvTwo by remember(styleVersion, refresh) { mutableStateOf(false) }
+    val snap = remember(refresh) { DemoData.snapshot(ctx) }
+    val notifs = remember(refresh) { DemoData.notifications(ctx) }
+    val backdrop = Modifier.fillMaxWidth().height(196.dp).clip(RoundedCornerShape(18.dp))
+        .background(Brush.linearGradient(listOf(Color(0xFFE9EFF8), Color(0xFFB7C5D9), Color(0xFF7F92AC))))
+
+    Box(backdrop) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(Color(0xCCFF7A59), radius = size.width * 0.22f, center = Offset(size.width * 0.16f, size.height * 0.62f))
+            drawCircle(Color(0xCC5AC8FA), radius = size.width * 0.20f, center = Offset(size.width * 0.84f, size.height * 0.78f))
+        }
+        Text(
+            "Aide\nUtiliser l'île",
+            color = Texte,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 14.dp, top = 74.dp),
+        )
+        AndroidView(
+            factory = { c -> IslandView(c).apply { previewMode = true; host = null; shaderEnabled = false } },
+            modifier = Modifier.fillMaxSize(),
+            update = { v ->
+                v.previewMode = true
+                v.shaderEnabled = false
+                v.snapshot = snap
+                v.media = DemoData.media(ctx)
+                v.notifications = notifs
+                v.theme = theme
+                v.arrangement = arrangement
+                v.sizeScale = sizeChoice.scale
+                v.rimThicknessDp = rim
+                v.blurEnabled = false
+                v.previewTwoIslands = pvTwo
+                v.previewState = pvState
+                v.previewExpansion = pvFrac
+                v.refreshData()
+            },
+        )
+    }
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        SmallBtn("Repliée", Modifier.weight(1f)) { pvState = IslandState.COLLAPSED; pvFrac = 0f; pvTwo = false }
+        SmallBtn("Barre", Modifier.weight(1f)) { pvState = IslandState.STATUS; pvFrac = 1f; pvTwo = false }
+        SmallBtn("Média", Modifier.weight(1f)) { pvState = IslandState.MEDIA; pvFrac = 1f; pvTwo = false }
+        SmallBtn("Notif", Modifier.weight(1f)) { pvState = IslandState.NOTIFICATION; pvFrac = 1f; pvTwo = false }
+        SmallBtn("2 îles", Modifier.weight(1f)) { pvState = IslandState.MEDIA; pvFrac = 1f; pvTwo = true }
+    }
+}
+
+// =================================================================================================
 // Petits composants
 // =================================================================================================
+
+@Composable
+private fun ChoiceChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Accent.copy(alpha = 0.24f) else Carte2)
+            .clickable(onClick = onClick).padding(vertical = 10.dp, horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (selected) Accent else Texte, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Texte, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(desc, color = TexteDoux, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
 
 @Composable
 private fun CarteCol(content: @Composable ColumnScope.() -> Unit) {

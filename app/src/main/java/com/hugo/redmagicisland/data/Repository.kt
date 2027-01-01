@@ -3,6 +3,7 @@ package com.hugo.redmagicisland.data
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.hugo.redmagicisland.core.ActiveNotification
 import com.hugo.redmagicisland.core.DemoData
 import com.hugo.redmagicisland.core.MediaState
 import com.hugo.redmagicisland.core.ModuleDiag
@@ -31,6 +32,14 @@ object Repository {
 
     val media: StateFlow<MediaState> get() = _media
     private val _media = MutableStateFlow(MediaState())
+
+    /** Notifications actives complètes (carte notification, auto-étirement, deux îles). */
+    val notifications: StateFlow<List<ActiveNotification>> get() = _notifications
+    private val _notifications = MutableStateFlow<List<ActiveNotification>>(emptyList())
+
+    /** Incrémenté à chaque nouvelle notification : le service étire l'île quelques secondes. */
+    @Volatile var newNotificationToken: Long = 0L
+        private set
 
     val diag: StateFlow<List<ModuleDiag>> get() = _diag
     private val _diag = MutableStateFlow<List<ModuleDiag>>(emptyList())
@@ -61,6 +70,25 @@ object Repository {
         refreshStatus()
     }
 
+    /**
+     * Publie la liste complète des notifications. [newEvent] = une notification vient d'arriver
+     * (jamais au premier chargement) : le service étire alors l'île en carte notification.
+     */
+    fun updateActiveNotifications(list: List<ActiveNotification>, newEvent: Boolean) {
+        val changed = _notifications.value != list
+        if (changed) _notifications.value = list
+        if (newEvent) newNotificationToken++
+        if (changed || newEvent) notifyChange()
+    }
+
+    /** Mode démo : simule l'arrivée d'une notification (auto-étirement de l'île). */
+    fun pushDemoNotification(ctx: Context) {
+        val list = DemoData.addDemoNotification(ctx)
+        _notifications.value = list
+        newNotificationToken++
+        notifyChange()
+    }
+
     fun updateMedia(state: MediaState) {
         if (_media.value != state) {
             _media.value = state
@@ -87,6 +115,11 @@ object Repository {
             val m = DemoData.media(ctx)
             if (_media.value != m) {
                 _media.value = m
+                notifyChange()
+            }
+            val demoNotifs = DemoData.notifications(ctx)
+            if (_notifications.value != demoNotifs) {
+                _notifications.value = demoNotifs
                 notifyChange()
             }
             return

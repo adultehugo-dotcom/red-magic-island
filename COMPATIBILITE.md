@@ -1,4 +1,4 @@
-# Compatibilité — Red Magic Island 1.0.2
+# Compatibilité — Red Magic Island 1.1.0
 
 Guide pour Hugo et pour la prochaine IA qui devra adapter l'appli après une mise à jour de RedMagic OS.
 Chaque source de donnée est un module isolé (`app/src/main/java/com/hugo/redmagicisland/data/Modules.kt`).
@@ -9,12 +9,12 @@ Les points sensibles sont marqués `// FRAGILE-OS:` dans le code (`grep -rn "FRA
 | Élément | Valeur |
 |---|---|
 | Package | `com.hugo.redmagicisland` (stable, ne jamais changer) |
-| versionCode / versionName | 3 / 1.0.2 |
+| versionCode / versionName | 5 / 1.1.0 |
 | minSdk / compileSdk / targetSdk | 31 / 36 / 36 |
 | Kotlin / AGP / Gradle | 2.2.20 / 8.13.2 / 8.14.3 |
 | Compose | BOM 2025.12.01, activity-compose 1.11.0, lifecycle-runtime-compose 2.9.4 |
 | Keystore | `keystore/red-magic-island.jks`, alias `redmagicisland`, SHA-256 `f497bdae8dcf4540f9f9f09ce513ea91974aacdf614d539105090f4b80a36402` |
-| Testé sur | Compilation SDK 36, 33 tests unitaires JUnit (dont 14 `DisplayPolicyTest` et 11 anti-fausse-alerte), rendu JVM Robolectric (SDK 35, graphismes natifs) et lint (0 erreur) — **pas sur émulateur (disque insuffisant), pas sur le RedMagic 11 Pro réel** (v1.0.2 : comportement réel de `TYPE_ACCESSIBILITY_OVERLAY` à confirmer via la « Preuve d'affichage ») |
+| Testé sur | Compilation SDK 36, **47 tests unitaires JUnit** (dont 18 `DisplayPolicyTest`, 7 `StyleLayoutTest`, 22 `IslandScreenshotTest` y compris contrôles pixels opacité), rendu JVM Robolectric (SDK 35, 1216×760 @ 520 dpi, 27 captures dans `docs/captures/v1.1.0/`), **émulateur AOSP Android 16 x86_64 1216×2688 @ 520 dpi** (capsule, carte média, carte notification réelles OK ; couche du masque non listée par l'accessibilité AOSP), lint (0 erreur) et `assembleRelease` signé — **pas sur le RedMagic 11 Pro réel** (rendu GPU AGSL « Verre », ordre des couches sur REDMAGICOS, plein écran RedMagic et haptique réelle à confirmer) |
 
 ### Téléphone de Hugo (relevé dans l'onglet Diagnostic de la v1.0.0)
 
@@ -30,6 +30,95 @@ ro.product.model              = NX809J
 ro.build.fingerprint          = REDMAGIC/NX809J-EEA/NX809J:16/BQ2A.250705.001-BP2A.250605.031.A3/20261030.212029:user/release-keys
 Écran                         = 1216 × 2688 px, 520 dpi
 ```
+
+## Nouveautés v1.1.0 — refonte Apple, thèmes, arrangements, réglages
+
+Version **1.1.0 / versionCode 5**, même package, même keystore, même signature `f497bdae…a36402`.
+
+### Ce qui change
+
+- **Masque opaque sans trou** : `StatusBarMaskView` est un rectangle `#000000` (PixelFormat OPAQUE) de la taille exacte de la barre (hauteur lue via `WindowInsets.Type.statusBars()`, largeur écran, y = 0). La bande d'icônes (heure, 144Hz, notifications à gauche ; Bluetooth, alarme, mode son, vitesse, Wi-Fi, signal, batterie à droite) est dessinée **par-dessus** le masque (`StatusRowPainter`), avec la place libre `availSidePx` de chaque côté de l'île. Plus de `clipOutPath`, plus de trou : rien de la barre réelle ni du contenu d'une appli n'est lisible derrière ou à travers. Repli sans accessibilité : pas de masque, l'île reste sous la barre d'état.
+- **Thèmes** (`core/Style.kt` : `IslandTheme` APPLE_BLACK / GLASS / NEON ; `overlay/IslandStyle.kt` : `IslandSpec` + `specFor`) :
+  - **Noir Apple** (défaut) : corps `#000000` opaque, liseré blanc dégradé, reflet haut, ombre, texte blanc.
+  - **Verre** : même corps noir profond opaque (≥ 96 %), liseré bleu clair, shader AGSL `GlassShader` **sans dispersion chromatique** (un seul `content.eval`, `refract`), reflets et grain discrets ; repli Canvas opaque si le shader est refusé.
+  - **Néon** : corps noir, liseré cyan → violet, accents cyan, textes blancs purs, titres gras.
+  - Chaque thème change couleurs, liseré, typographie, icônes ; render en Canvas pur pour Apple/Néon (aucun `RenderEffect` hors Verre).
+- **Arrangements** (`core/Style.kt` : `IslandArrangement` ; `core/LayoutPolicy.kt`) :
+  - `INTEGRATED_BAR` : bande pleine largeur, île au centre, heure/notifs à gauche, batterie/réseau à droite.
+  - `ISLAND_ONLY` : île au centre, icônes dans la bande à gauche et à droite, qui se resserrent en points quand l'île s'étire (`fitSlots`), sans chevauchement (`availSidePx` mis à jour à chaque géométrie de fenêtre).
+  - `NOTIFICATION_FIRST` : dernière notification en carte (icône, appli, titre, extrait, actions `PendingIntent.send`), autres en points, bande en points.
+  - `TWO_ISLANDS` : pilule principale + cercle/ovale détaché (`hasSecondIsland()`), glissement horizontal ou appui sur le cercle pour échanger (`swapActivities()`).
+- **Tailles** `IslandSize` PETITE / NORMALE / GRANDE (échelle 0,86 / 1,0 / 1,14), **épaisseur du liseré** `rimThicknessDp` (0,8 à 2,2 dp), **haptique** `hapticEnabled`, **garder en plein écran** `autoHideFullscreen` : stockés dans `Prefs`, appliqués sans redémarrer le service (`IslandService.applyStyleChanged()`), aperçu direct dans Réglages (`StylePreview`).
+- **Carte notification automatique** : `IslandNotificationsListener` construit des `ActiveNotification` (appli, titre, texte, icône, actions `Notification.Action`, `PendingIntent`) ; `Repository.updateActiveNotifications(list, newEvent)` incrémente `newNotificationToken` pour une nouvelle clé (hors package, hors ongoing/group summary) ; `IslandService.maybeAutoPop()` étire `NOTIFICATION` ~4 s puis replie. `IslandState.NOTIFICATION` ajouté.
+- **Haptique** : `View.performHapticFeedback(CLOCK_TICK)` puis repli `Vibrator.vibrate(VibrationEffect.createOneShot(14/70 ms ou 10/45 ms))` ; permission `VIBRATE` ajoutée.
+- **Plein écran** : `WindowProbe.fullscreenLikely` = aucune fenêtre `TYPE_SYSTEM` de barre d'état listée **et** fenêtre `TYPE_APPLICATION` couvrant ≥ 92 % de l'écran ; événements `TYPE_WINDOWS_CHANGED` (ajouté dans `island_accessibility_service.xml`) + `TYPE_WINDOW_STATE_CHANGED` → `IslandService.onWindowsChanged()` (anti-rebond 350 ms) → `autoHiddenFullscreen` ; option pour garder l'île ; masquage manuel via l'action de notification existante.
+- **Diagnostic** :
+  - `DisplayProof` : `maskLayer`, `maskAboveStatusBar` (`maskAboveStatusBar()` : `maskLayer > statusBarLayer` uniquement si le masque est posé et les deux couches mesurées, sinon `null` = « non vérifié »), `singleIconRow` (`singleIconRowVerdict()` : jamais « OUI » sans masque mesuré au-dessus), `fullscreenDetected`.
+  - Module `MaskModule` (« Masque barre d'état (au-dessus de la barre réelle) ») non critique : OK seulement si couche masque > couche barre mesurées ; sinon non vérifié / ÉCHEC.
+  - Le masque est marqué `importantForAccessibility = YES` pour que sa fenêtre soit listée par `AccessibilityWindowInfo` ; sur émulateur AOSP, elle ne l'était pas malgré cela → ligne « non vérifié » (honnête), à confirmer sur RedMagic.
+  - `policy_control` : inchangé, toujours KO quand la ROM l'ignore.
+
+### Nouvelles API utilisées (v1.1.0)
+
+| Usage | API | API min | Repli |
+|---|---|---|---|
+| Masque opaque | `PixelFormat.OPAQUE`, `View` `#000000`, `FLAG_NOT_TOUCHABLE`, `importantForAccessibility` | 1 | Pas de masque sans service d'accessibilité |
+| Thème Verre | `RuntimeShader` (AGSL `GlassShader.kt`, uniformes `center/halfSize/radius/sheen/grain/band/refract`), `RenderEffect.createRuntimeShaderEffect` | 33 | Canvas opaque du thème Verre |
+| Haptique | `HapticFeedbackConstants.CLOCK_TICK`, `Vibrator`, `VibrationEffect.createOneShot` | 30 (`VibrationEffect`) | `performHapticFeedback` seul / rien |
+| Notification | `Notification.extras` (titre, texte, `EXTRA_MESSAGES`), `Notification.actions`, `PendingIntent.send()` | 18 | Carte avec titre/appli/icône seulement |
+| Plein écran | `AccessibilityEvent.TYPE_WINDOWS_CHANGED`, `TYPE_WINDOW_STATE_CHANGED`, `AccessibilityWindowInfo.TYPE_SYSTEM/TYPE_APPLICATION`, `WindowInsets.Type.statusBars()` | 21 | Pas de masquage auto (île gardée) |
+| Diagnostic couches | `AccessibilityWindowInfo.getLayer()`, `getBoundsInScreen()`, `getTitle()` | 21 | « non vérifié » |
+| Préférences | `SharedPreferences` : `theme`, `arrangement`, `island_size`, `rim_dp`, `haptic`, `auto_hide_fullscreen`, `demo_mode` | 1 | Valeurs par défaut (Noir Apple, Barre intégrée, Normale, 1,1 dp, haptique oui, plein écran auto) |
+
+### Tests et limites (v1.1.0)
+
+- `./gradlew testDebugUnitTest` : **47 tests OK** — `StyleLayoutTest` (7 : cibles de tap, resserrement, marges, couches masque, verdict rangée unique), `IslandScreenshotTest` réécrit (27 captures + contrôle que le corps de la capsule reste opaque sur fond blanc pur pour les 3 thèmes × 4 états), `DisplayPolicyTest` (18), `AlertPolicyTest` (7), `FormatTest` (7), `RepositoryAlertTest` (4).
+- `lintDebug` : 0 erreur ; `assembleRelease` : APK signé, **versionCode 5 / versionName 1.1.0**, signature `f497bdae…a36402` (`aapt2 dump badging` vérifié).
+- **Émulateur AOSP Android 16** (image `android-35;default;x86_64`, 1216×2688 @ 520 dpi) : service d'accessibilité + overlay lancés, capsule repliée, carte média et carte notification réelles correctes, aucune rangée fantôme, contenu d'appli non lisible à travers, texte tronqué proprement. Limites constatées : barre d'état AOSP 136 px (le masque s'adapte), couche du masque non listée par l'accessibilité de l'émulateur → diagnostic « non vérifié », shader AGSL non contrôlé visuellement (rendu logiciel), pas de test du plein écran ni du haptique réel.
+- **Pas testé sur le vrai RedMagic 11 Pro** : rendu GPU du thème Verre, ordre exact des couches sur REDMAGICOS (masque > barre > applis), hauteur réelle 107 px (lue dynamiquement), détection plein écran RedMagic, haptique, gestes deux îles au doigt.
+
+### Vérifications à faire sur le téléphone (v1.1.0)
+
+1. Capsule repliée sur une appli claire avec texte blanc et sur l'écran d'accueil : capsule noire opaque, une seule rangée d'icônes (heure + batterie de l'appli), aucune icône fantôme autour/derrière/à travers.
+2. Carte média sur appli claire : plus de texte d'appli lisible à travers, plus de frange jaune/cyan, titres longs avec « … ».
+3. Réglages → Apparence et disposition : essayer Noir Apple / Verre / Néon, les 4 arrangements, Petite/Normale/Grande, liseré, haptique, garder en plein écran ; l'aperçu direct change tout de suite ; quitter/réouvrir l'appli : choix mémorisés.
+4. Deux îles : glisser horizontalement sur l'île pour échanger pilule et cercle.
+5. Envoyer une notification réelle : l'île s'étire seule ~4 s puis se replie.
+6. Ouvrir un jeu/vidéo en plein écran : l'île se masque (option activée), puis revient.
+7. Diagnostic → Preuve d'affichage : lignes « Masque barre d'état (couche) » et « Une seule rangée d'icônes » ; envoyer les lignes « Fenêtres vues (accessibilité) » à Freebuff si le masque est marqué « non vérifié ».
+
+## Correctif v1.0.3 — causes réelles après le test de la v1.0.2
+
+### Ce que montrait le test réel (vidéo + capture `preuve-diagnostic.jpg`)
+
+- Interrupteur allumé 7 s : écran entier flou et pixellisé, barre d'état normale visible (11:33, 144Hz, icônes), aucun masque, aucune capsule. Extinction : écran net immédiatement.
+- Preuve d'affichage : `Type : aucune`, `isAttachedToWindow : non`, `isShown : non`, `windowVisibility : GONE (8)`, `dernière erreur addView : aucune`, `Barre d'état réellement visible : OUI (fenêtres d'accessibilité (4))`, `Couches : île 3 / barre 1`, `Fenêtres vues : #4 'RedMagicIsland' 409x162@0 L=3 ; #3 'Navigation bar' 390x65@2623 L=2 ; #3 '' 1216x107@0 L=1 ; #1 'Red Magic Island' 1216x2688@0 L=0`, `Placement : île désactivée (aucune fenêtre)`.
+- 409×162 px = 126×50 dp (île repliée 110×34 dp + marge 8 dp) : la fenêtre de l'île était bien là, à la bonne taille et à la bonne place, mais ne dessinait rien.
+
+### Causes et corrections
+
+| Point | Cause réelle | Correction v1.0.3 |
+|---|---|---|
+| Île invisible | `IslandView.ensureShader()` appelait `RenderEffect.createRuntimeShaderEffect(rs, "content")` **avant** tout `setFloatUniform` ; Android copie les uniformes à la création de l'effet. Un `setFloatUniform` ultérieur ne modifie pas l'effet déjà posé. Uniformes restés à 0 : `band = 0`, `shadow = 0` → branche ombre, `smoothstep(0, 0, ds)` = 0 → alpha 0 partout (sortie transparente). | `applyGlassEffect()` pose les uniformes puis **recrée et réinstalle** le `RenderEffect` (cache `lastGlassUniforms` pour éviter les recréations inutiles). Appelé dans `onDraw`, `onSizeChanged`, `applyExpansion` (fin), `sheenProp`, `refreshData`, `refreshGlassEffect`. AGSL durci (`max(band, 1.0)`, `max(shadow, 0.001)`, `max(q, float2(0.0))`, hash `p + float2(45.32, 45.32)`). |
+| Flou plein écran | `syncIslandBlur()` posait `FLAG_BLUR_BEHIND` + `blurBehindRadius` sur la fenêtre de l'île. Doc Android : « Blur behind blurs the whole screen behind the window ». Sur REDMAGICOS, flou global. | Suppression totale : `FLAG_BLUR_BEHIND`, `blurBehindRadius`, `syncIslandBlur`, `blurListener`, `isBlurEnabled` retirés. `IslandView.blurEnabled = false` par défaut, `onIslandGeometry` ignore le rayon. `overlayFlags()` sans flou. Module `flou` : « disponible (non utilisé : verre dessiné par l'AGSL) ». |
+| Masque absent | `statusBarVisibleForMask()` renvoyait `false` si la sonde ne voyait pas la barre et que `statusBarVisibleHint` était `false` (un `Service` peut recevoir 0 inset ; liste de fenêtres vide au départ). `updateMetrics` mettait aussi `statusBarVisibleHint = false` sur la seule valeur des insets. | Masque ajouté en mode accessibilité dès que `statusBarHeightPx > 0`, sans la sonde. `statusBarVisibleHint` ne passe à `true` que sur preuve positive (`> 0`). `StatusBarMaskView` : trou arrondi `clipOutPath` (`holeRadius = 17 dp`), marge 8 dp. |
+| Preuve incohérente | `cleanupPartialWindows()` appelait `removeView` (asynchrone : `ViewRootImpl.die(false)` diffère MSG_DIE), remettait `view`/`islandParams` à `null`, puis `updateDisplayProof()` lisait la sonde avant le retrait effectif. `refreshDisplayProofNow()` faisait `instance ?: return` : service arrêté → preuve figée. | `removeWindowSafely()` : `removeViewImmediate` (synchrone) puis repli `removeView`, toujours avec le `WindowManager` créateur ; échec → `formatRemovalError` (raison + 5 frames) dans `IslandService.lastRemoveError`, vue dans `pendingRemovals` avec nouvel essai à 900 ms. `computeDisplayVerdict` : `islandSeenByAccessibility` + `lastRemoveError`, jamais « aucune fenêtre » si la sonde voit `RedMagicIsland`. `DisplayProof` : lignes « Fenêtre d'île vue (accessibilité) » et « Dernier échec de retrait ». `refreshDisplayProofNow()` : `buildStoppedProof()` si service arrêté. `updateDisplayProof()` : revérification à 350 ms (2 max) si `view == null` et sonde voit l'île. Modules `overlay_attache`/`accessibilite` honnêtes. |
+| Journal | Aucun journal des opérations de fenêtre. | `service/OverlayLog.kt`, tag logcat `RedMagicIsland` : `addView`, `updateViewLayout`, `removeView`/`removeViewImmediate` avec titre, type, hôte, `WindowManager` (classe@identité), taille/position/flags ; `showOverlay`, `attemptAddWindows`, `hideOverlay`, `dropAccessibilityWindows`, `handleAccessibilityChanged`, `onCreate`/`onDestroy`. |
+
+### Tests et limites
+
+- 37 tests JUnit OK (18 `DisplayPolicyTest`, dont 4 nouveaux), `lintDebug` 0 erreur, `assembleRelease` signé (même clé `f497bdae…a36402`, versionCode 4 / 1.0.3).
+- **Non testé sur le RedMagic 11 Pro** : le shader AGSL réel, l'absence de flou, le masque et l'ordre des couches restent à vérifier sur le téléphone (voir les étapes ci-dessous).
+
+### Étapes de vérification sur le téléphone de Hugo (v1.0.3)
+
+1. `adb install -r -d red-magic-island-1.0.3.apk` (même package, même clé : réglages et service d'accessibilité conservés).
+2. Dans un terminal PC : `adb logcat -c` puis `adb logcat -s RedMagicIsland`.
+3. Allumer « Afficher l'île » : attendu capsule de verre seule en haut au centre, barre d'état recouverte (masque noir, trou arrondi sous la capsule), écran net partout ailleurs.
+4. Journal attendu : `showOverlay : plan=[ACCESSIBILITY, APPLICATION] …`, `addView 'RedMagicIslandMask' type=TYPE_ACCESSIBILITY_OVERLAY hôte=AccessibilityService wm=…`, `addView 'RedMagicIslandOutside' …`, `addView 'RedMagicIsland' …`, `attemptAddWindows OK`.
+5. Diagnostic → Preuve d'affichage : `Type = TYPE_ACCESSIBILITY_OVERLAY (accessibilité)`, attachée oui, `isShown` oui, `VISIBLE (0)`, `Dernier échec de retrait = aucun`, `Fenêtre d'île vue (accessibilité) = OUI (couche N)`, couche île > couche barre, placement « au-dessus de la barre d'état … masque noir ».
+6. Couper l'interrupteur : `removeViewImmediate 'RedMagicIsland' OK`, `'RedMagicIslandOutside' OK`, `'RedMagicIslandMask' OK` ; la preuve dit « île désactivée (aucune fenêtre) » et `Fenêtre d'île vue (accessibilité) = non`.
+7. `adb shell dumpsys window windows | findstr /i "RedMagicIsland StatusBar"` (Windows) : une seule série de fenêtres `RedMagicIsland*` quand l'île est allumée (type 2032, `mToken` non nul), aucune après extinction.
 
 ## Correctif v1.0.2 — cause réelle après le test de la v1.0.1
 
@@ -55,7 +144,7 @@ d'autre : pas de repli visible. `IslandAccessibilityService` ne faisait qu'infor
 | Point | Détail |
 |---|---|
 | Hôte des fenêtres (`service/OverlayHost.kt`) | `OverlayHost(context, wm, type)` : couple Context + WindowManager qui crée, met à jour et retire les fenêtres. En mode accessibilité : `IslandAccessibilityService.host()` renvoie **le Context ET le WindowManager du service d'accessibilité** (obtenu dans `onServiceConnected` par `getSystemService(WindowManager::class.java)` sur le service). En repli : `OverlayHost(this, appWm, APPLICATION)` depuis IslandService. |
-| Un seul code de fenêtres | `IslandService.resolveHost(type)` choisit l'hôte ; `attemptAddWindows(type, host)` crée **toutes** les vues avec `host.context` (`StatusBarMaskView(ctx)`, `View(ctx)`, `IslandView(ctx)`) et fait `host.wm.addView`, `updateViewLayout` et `removeView`. `onIslandGeometry`, `syncIslandBlur`, `blurListener`, `updateMaskWindow`, `setOutsideActive`, `cleanupPartialWindows` et `removeOutsideWindow` passent tous par `winWm` (le WindowManager qui a créé les fenêtres), jamais par le WindowManager d'IslandService en mode accessibilité. |
+| Un seul code de fenêtres | `IslandService.resolveHost(type)` choisit l'hôte ; `attemptAddWindows(type, host)` crée **toutes** les vues avec `host.context` (`StatusBarMaskView(ctx)`, `View(ctx)`, `IslandView(ctx)`) et fait `host.wm.addView`, `updateViewLayout` et `removeView`. `onIslandGeometry`, `updateMaskWindow`, `setOutsideActive`, `cleanupPartialWindows` et `removeOutsideWindow` passent tous par `winWm` (le WindowManager qui a créé les fenêtres), jamais par le WindowManager d'IslandService en mode accessibilité. |
 | Déconnexion de l'accessibilité | `IslandAccessibilityService.onUnbind` / `onDestroy` appellent `IslandService.onAccessibilityDisconnecting()` **avant** de libérer le jeton : `dropAccessibilityWindows()` retire les fenêtres avec le WindowManager d'accessibilité, puis `onAccessibilityChanged()` reconstruit l'île en repli `TYPE_APPLICATION_OVERLAY`. |
 | Repli garanti | `core/DisplayPolicy.kt` : `planWindowTypes(accessibilityConnected, canDrawOverlays)` renvoie `[ACCESSIBILITY, APPLICATION]` (ou un seul type, ou vide) ; `runOverlayPlan` exécute chaque tentative avec l'hôte correspondant, nettoie les ajouts partiels avec le bon WindowManager et passe au type suivant. Si les deux échouent, l'erreur est conservée pour la Preuve d'affichage et `retryRunnable` réessaie toutes les 2,5 s tant que l'interrupteur est allumé. |
 | Interrupteur | `Prefs.islandEnabled` n'est modifié que par le commutateur de Hugo (jamais par le service), est écrit avec `commit()`. Dans `HomeTab`, `enabled` n'est plus recréé à chaque `refresh` : une `LaunchedEffect(refresh)` relit `Prefs.islandEnabled`. Un échec d'affichage ne coupe plus l'interrupteur. |
@@ -184,13 +273,13 @@ adb shell appops get com.hugo.redmagicisland SYSTEM_ALERT_WINDOW
 | Service d'accessibilité (`accessibilite`) | `Settings.Secure ENABLED_ACCESSIBILITY_SERVICES`, `IslandAccessibilityService.connected` | 1 | Diagnostic (optionnel) | Repli `TYPE_APPLICATION_OVERLAY` sous la barre d'état |
 | Accès notifications (`acces_notifications`) | `Settings.Secure "enabled_notification_listeners"` | 1 | Diagnostic | — |
 | Listener connecté (`listener`) | état de `IslandNotificationsListener.onListenerConnected()` | 18 | Diagnostic | — |
-| Flou système (`flou`) | `WindowManager.isCrossWindowBlurEnabled()`, `addCrossWindowBlurEnabledListener()`, `blurBehindRadius`, `FLAG_BLUR_BEHIND` | 31 | Diagnostic (optionnel) | Verre dessiné : fond plus opaque, dégradés, liserés, reflets, grain |
+| Flou système (`flou`) | `WindowManager.isCrossWindowBlurEnabled()` (informatif seulement ; plus aucun `FLAG_BLUR_BEHIND` ni `blurBehindRadius` depuis v1.0.3) | 31 | Diagnostic (optionnel) — disponible (non utilisé) | Verre dessiné par l'AGSL (ou Canvas) |
 | Shader AGSL (`shader`) | `android.graphics.RuntimeShader`, `RenderEffect.createRuntimeShaderEffect()`, `RuntimeShader.setFloatUniform()` | 33 | Diagnostic (optionnel) | API 31-32 ou shader refusé : rendu Canvas sans réfraction/diffraction |
 | Mode immersif (`immersif`) | `Settings.Global "policy_control" = "immersive.status=*"` **+ vérification réelle** (aucune fenêtre de barre d'état visible) | 1 | Diagnostic (optionnel) — KO sur REDMAGICOS | Masque du service d'accessibilité |
 | Service de premier plan | `startForeground(..., FOREGROUND_SERVICE_TYPE_SPECIAL_USE)`, `FOREGROUND_SERVICE_SPECIAL_USE`, `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` | 34 (type) | Maintien de l'île | `startForeground` classique sur API 31-33 |
 | Fenêtre accessibilité | `AccessibilityService.getSystemService(WindowManager::class.java)` (jeton d'accessibilité) puis `addView/updateViewLayout/removeView`, `TYPE_ACCESSIBILITY_OVERLAY`, app-op `OP_CREATE_ACCESSIBILITY_OVERLAY` | 22 | Île + masque au-dessus de la barre d'état | `TYPE_APPLICATION_OVERLAY` sous la barre d'état (`runOverlayPlan`) |
 | Hôte des fenêtres (v1.0.2) | `OverlayHost(context, wm, type)`, `IslandAccessibilityService.host()`, `IslandService.resolveHost()`, `planWindowTypes`, `runOverlayPlan` | 1 | Choix du WindowManager : accessibilité (service d'accessibilité) ou IslandService | Repli automatique sur l'autre hôte |
-| Masque barre d'état | `StatusBarMaskView` : `Canvas.clipOutRect`, `TYPE_ACCESSIBILITY_OVERLAY`, `FLAG_NOT_TOUCHABLE` | 26 / 31 | Barre d'état recouverte visuellement | Pas de masque en repli |
+| Masque barre d'état | `StatusBarMaskView` : rectangle `#000000` opaque (`PixelFormat.OPAQUE`, **aucun trou**), `TYPE_ACCESSIBILITY_OVERLAY`, `FLAG_NOT_TOUCHABLE` ; bande d'icônes dessinée par-dessus (`StatusRowPainter`) | 1 / 31 | Barre d'état recouverte + rangée d'icônes de l'île | Pas de masque en repli (île sous la barre) |
 | Sonde des fenêtres | `AccessibilityService.getWindows()`, `AccessibilityWindowInfo.getType()/getLayer()/getTitle()/getBoundsInScreen()`, `flags |= FLAG_RETRIEVE_INTERACTIVE_WINDOWS`, `canRetrieveWindowContent` | 21 | Preuve d'affichage, module immersif | Indices par insets / `windowMetrics` |
 | Géométrie | `WindowManager.currentWindowMetrics`, `WindowInsets.Type.statusBars()/displayCutout()`, `getInsets()` / `getInsetsIgnoringVisibility()`, `DisplayManager.registerDisplayListener`, `onConfigurationChanged` | 30 / 31 | Position (au-dessus ou sous la barre), largeur | `resources.displayMetrics` + `status_bar_height` |
 | Écran / verrou | `PowerManager.isInteractive`, `KeyguardManager.isKeyguardLocked`, broadcasts `ACTION_SCREEN_OFF/ON/USER_PRESENT` | 1 | Masquage de l'île | — |
@@ -215,6 +304,7 @@ adb shell appops get com.hugo.redmagicisland SYSTEM_ALERT_WINDOW
 | `BLUETOOTH_CONNECT` | Icône Bluetooth (repli : `Settings.Global.BLUETOOTH_ON`) | Bouton dans Réglages → section 5 |
 | `READ_PHONE_STATE` | Barres de signal | Bouton dans Réglages → section 5 |
 | `BIND_NOTIFICATION_LISTENER_SERVICE` (sur le service) | Notifications + médias | Écran « Accès aux notifications » |
+| `VIBRATE` (v1.1.0) | Retour haptique léger à l'ouverture/fermeture (repli `performHapticFeedback`) | Automatique |
 
 ## Alertes de casse
 
@@ -225,23 +315,26 @@ adb shell appops get com.hugo.redmagicisland SYSTEM_ALERT_WINDOW
 > Red Magic Island n'est plus compatible avec la nouvelle mise à jour de ton téléphone. Demande à Freebuff de modifier l'application pour l'adapter.
 
 - Suivi de la liste : « libellé du module : erreur » (ex. « notifications : accès refusé, médias : accès notifications requis »).
-- Modules non critiques (`critical = false`) : `service`, `overlay_attache`, `accessibilite`, `flou`, `shader`, `immersif`. Leur état n'entre jamais dans l'alerte.
+- Modules non critiques (`critical = false`) : `service`, `overlay_attache`, `accessibilite`, `flou`, `shader`, `masque`, `immersif`. Leur état n'entre jamais dans l'alerte.
 - Quand la liste redevient vide : bandeau retiré (`Repository.broken`), `Prefs.lastAlertHash = null`, notification 1002 annulée.
 
 ## Points `FRAGILE-OS:` à vérifier en priorité après une mise à jour
 
-1. `service/IslandService.kt` — `TYPE_ACCESSIBILITY_OVERLAY` accepté et au-dessus de la barre d'état, `blurBehindRadius`, `startForeground` specialUse depuis `BOOT_COMPLETED`, repli `TYPE_APPLICATION_OVERLAY` sous la barre d'état.
+1. `service/IslandService.kt` — `TYPE_ACCESSIBILITY_OVERLAY` accepté et au-dessus de la barre d'état, `removeViewImmediate`, `startForeground` specialUse depuis `BOOT_COMPLETED`, repli `TYPE_APPLICATION_OVERLAY` sous la barre d'état.
 2. `service/IslandAccessibilityService.kt` — `getWindows()`, `AccessibilityWindowInfo.getLayer()/getTitle()/getType()`, détection de la fenêtre de barre d'état (TYPE_SYSTEM, bande en haut).
 3. `service/IslandNotificationsListener.kt` — `activeNotifications`, `smallIcon.loadDrawable`, `getActiveSessions`, callbacks `MediaController`.
 4. `data/Modules.kt` — `getNextAlarmClock`, `getSignalStrength`, `getIntProperty`, `TrafficStats`, `isCrossWindowBlurEnabled`, `policy_control` + sonde réelle.
-5. `overlay/IslandView.kt` — `RuntimeShader` / `RenderEffect` (un shader refusé retombe sur le rendu Canvas).
-6. `util/SystemActions.kt` — noms des composants RedMagic pour le démarrage auto.
+5. `overlay/GlassShader.kt` + `overlay/IslandView.kt` — `RuntimeShader` / `RenderEffect` (thème Verre uniquement, sans dispersion) : uniformes posés avant `createRuntimeShaderEffect`, effet recréé à chaque changement ; shader refusé → repli Canvas opaque.
+6. `overlay/StatusBarMaskView.kt` + `overlay/IslandStyle.kt` — bande d'icônes dessinée sur le masque avec place libre `availSidePx` ; vérifier qu'aucune icône ne chevauche l'île.
+7. `service/IslandService.kt` — haptique (`HapticFeedbackConstants`, `VibrationEffect`), auto-pop notification (jeton `newNotificationToken`), plein écran (`autoHiddenFullscreen`, anti-rebond 350 ms), `PendingIntent.send()` des actions de notification.
+8. `service/IslandAccessibilityService.kt` — `TYPE_WINDOWS_CHANGED`, détection `fullscreenLikely`, lecture de la couche du masque (`maskLayer`) : non listée sur émulateur AOSP → « non vérifié ».
+9. `util/SystemActions.kt` — noms des composants RedMagic pour le démarrage auto.
 
 ## Pistes si quelque chose casse
 
 - **`TYPE_ACCESSIBILITY_OVERLAY` refusé ou sous la barre d'état sur une future ROM** : l'appli bascule seule en repli visible sous la barre d'état. Autre piste : `AccessibilityService.attachAccessibilityOverlayToDisplay` (API 34, SurfaceControl) pour une couche encore plus haute (`Accessibility Overlays`, `Integer.MAX_VALUE - 2`).
 - **Le volet de notifications recouvre ou est recouvert par le masque** : le masque est `FLAG_NOT_TOUCHABLE`, le volet s'ouvre toujours par glissement depuis le haut. Si une ROM dessine le volet sous le masque, masquer temporairement le masque quand une fenêtre TYPE_SYSTEM plein écran est listée.
-- **Flou derrière l'overlay refusé** : garder le repli verre dessiné, ou ajouter une capture d'arrière-plan `MediaProjection` (opt-in explicite).
+- **Flou derrière l'overlay** : ne pas réintroduire `FLAG_BLUR_BEHIND` (flou écran entier sur Android). Le verre AGSL/Canvas suffit ; une capture `MediaProjection` (opt-in) serait la seule alternative si un vrai flou local est exigé.
 - **`TrafficStats` renvoie -1** : implémenter `NetworkStatsManager.querySummary` avec `PACKAGE_USAGE_STATS`.
 - **`getActiveSessions` restreint** : garder l'accès notifications.
 - **Icônes de notifications illisibles** : `Notification.smallIcon` reste l'API de référence ; le repli `getResourcesForApplication().getDrawable(icon)` est déjà en place.

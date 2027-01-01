@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Service d'accessibilité minimal : il ne lit pas le contenu des applis.
+  Service d'accessibilité minimal : il ne lit ni ne traite aucun texte.
   Il sert uniquement à obtenir le droit d'ajouter des fenêtres TYPE_ACCESSIBILITY_OVERLAY
-  (couche 31, au-dessus de la barre d'état) et à lister les fenêtres (flagRetrieveInteractiveWindows)
-  pour la « Preuve d'affichage » du Diagnostic.
+  (couche 31, au-dessus de la barre d'état), à lister les fenêtres (flagRetrieveInteractiveWindows)
+  pour la « Preuve d'affichage » du Diagnostic, et à recevoir l'avis de changement de fenêtres
+  (typeWindowsChanged) pour détecter le plein écran et afficher/masquer l'île.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"

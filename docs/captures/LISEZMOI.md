@@ -1,27 +1,56 @@
 # Captures d'écran — comment elles sont produites
 
-Ces images sont des **rendus JVM** du vrai code de `IslandView`, produits par le test Robolectric
-`app/src/test/java/com/hugo/redmagicisland/IslandScreenshotTest.kt` (graphismes natifs Skia, sans émulateur) :
+## v1.1.0 (dossier `v1.1.0/`)
+
+Les images de `v1.1.0/` sont des **rendus JVM** du vrai code (`IslandView`, `StatusBarMaskView`,
+`StatusRowPainter`, `IslandStyle`, `LayoutPolicy`) produits par `IslandScreenshotTest.kt` sous Robolectric
+(graphismes natifs Skia, sans téléphone) à la taille réelle du RedMagic 11 Pro de Hugo :
+**1216 × 760 px (bande de 107 px + zone d'appli claire avec texte blanc), 520 dpi**.
 
 ```bash
-gradle testDebugUnitTest
+./gradlew testDebugUnitTest
 ```
 
-Elles sont écrites dans ce dossier sous les noms `01-replie.jpg` … `05b-carte-musique-mi-animation.jpg`,
-puis attachées à la release `v1.0.2` par le workflow `.github/workflows/attach-assets.yml`.
+Chaque scène superpose, comme sur le téléphone : une fausse « vraie barre d'état » fantôme
+(heure 13:49, 144Hz, Bluetooth, alarme, 0.46 Ko/s, Wi-Fi, batterie 71), le **masque noir opaque
+`StatusBarMaskView`** de 107 px toute largeur, puis l'île (`IslandView`) et sa bande d'icônes.
+Si le masque laissait passer quoi que ce soit, la rangée fantôme et le texte de l'appli seraient visibles.
+Aucune capture ne montre de rangée fantôme ni de texte d'appli à travers la capsule.
 
-Ce ne sont **pas** des captures d'un téléphone ni d'un émulateur : aucun émulateur n'a pu démarrer dans
-l'environnement de build (espace disque insuffisant). Dans ces rendus, `shaderEnabled = false` et
-`blurEnabled = false` : le flou d'arrière-plan système et le shader AGSL (réfraction, dispersion, Fresnel,
-grain) ne sont donc pas visibles. Ce qui est montré : géométrie, textes, icônes vectorielles, dégradés du
-verre, liserés, reflet, ombre, boutons, barre de progression.
+Limite honnête : dans ces rendus JVM, `shaderEnabled = false` et `blurEnabled = false`.
+Pour « Verre », le shader AGSL de réfraction n'est donc pas exécuté (repli Canvas opaque du même thème) ;
+le shader est compilé et utilisé sur un vrai appareil Android 13+ (API 33+), non vérifié ici.
 
-| Fichier | État |
-|---|---|
-| `01-replie.jpg` | Repliée, sans média : capsule de verre seule |
-| `02-etire-barre-etat.jpg` | Étirée : barre d'état (heure, 144Hz, notifications, Bluetooth, alarme, vibreur, 83.4 KB/s, Wi-Fi, signal, 23) |
-| `03-carte-musique.jpg` | Étirée : carte musique (pochette de démo, « Rebel Yell » — Billy Idol, contrôles, progression) |
-| `04-mi-animation.jpg` | Mi-animation (50 %) |
-| `04b-details-en-fondu.jpg` | Détails en fondu (78 %) |
-| `05-retour-replie.jpg` | Repliée avec mini pochette |
-| `05b-carte-musique-mi-animation.jpg` | Carte musique à mi-course (55 %) |
+| Fichier | Thème | Arrangement | État |
+|---|---|---|---|
+| `noir-apple-barre-integree-01-replie.jpg` | Noir Apple | Barre noire intégrée | Replié (mini pochette) |
+| `noir-apple-barre-integree-02-etire-barre.jpg` | Noir Apple | Barre noire intégrée | Étiré barre d'état |
+| `noir-apple-barre-integree-03-media.jpg` | Noir Apple | Barre noire intégrée | Carte média |
+| `noir-apple-barre-integree-04-notification.jpg` | Noir Apple | Barre noire intégrée | Carte notification |
+| `noir-apple-ile-seule-01-replie.jpg` | Noir Apple | Île seule | Replié |
+| `noir-apple-ile-seule-02-etire-barre.jpg` | Noir Apple | Île seule | Étiré barre d'état |
+| `noir-apple-ile-seule-03-media.jpg` | Noir Apple | Île seule | Carte média |
+| `noir-apple-ile-seule-04-notification.jpg` | Noir Apple | Île seule | Carte notification |
+| `noir-apple-ile-seule-07-media-titre-long.jpg` | Noir Apple | Île seule | Média, titres longs (ellipse propre) |
+| `noir-apple-priorite-notifications-01-replie.jpg` | Noir Apple | Priorité notifications | Replié (heure, points, 144Hz) |
+| `noir-apple-priorite-notifications-02-etire-barre.jpg` | Noir Apple | Priorité notifications | Étiré barre d'état |
+| `noir-apple-priorite-notifications-03-media.jpg` | Noir Apple | Priorité notifications | Carte média |
+| `noir-apple-priorite-notifications-04-notification.jpg` | Noir Apple | Priorité notifications | Carte notification (dernière notif, actions) |
+| `noir-apple-deux-iles-01-replie.jpg` … `04-notification.jpg` | Noir Apple | Deux îles | Replié, étiré, média, notification |
+| `noir-apple-deux-iles-05-deux-iles-replie.jpg` | Noir Apple | Deux îles | Pilule + cercle détaché, replié |
+| `noir-apple-deux-iles-06-deux-iles-echange.jpg` | Noir Apple | Deux îles | Après glissement (notification + cercle pochette) |
+| `verre-barre-integree-02-etire-barre.jpg` | Verre | Barre noire intégrée | Étiré barre d'état |
+| `verre-barre-integree-03-media.jpg` | Verre | Barre noire intégrée | Carte média |
+| `verre-ile-seule-03-media.jpg` | Verre | Île seule | Carte média |
+| `neon-barre-integree-02-etire-barre.jpg` | Néon | Barre noire intégrée | Étiré barre d'état |
+| `neon-barre-integree-03-media.jpg` | Néon | Barre noire intégrée | Carte média |
+| `neon-ile-seule-03-media.jpg` | Néon | Île seule | Carte média |
+| `comparaison-avant-v1.0.3-apres-v1.1.0.jpg` | — | — | Avant (capsule grise v1.0.3, c_36) / après v1.1.0 sur le même état média, texte blanc sur fond clair |
+
+`comparaison-avant-v1.0.3-apres-v1.1.0.jpg` : en haut, reconstitution du défaut de la v1.0.3
+(capsule grise translucide, rangée fantôme visible à travers, « Aide » lisible, frange en bas) ;
+en bas, rendu v1.1.0 (Noir Apple, corps noir opaque, une seule rangée d'icônes, ellipse propre).
+
+## v1.0.3 (dossier `v1.0.3/`)
+
+Anciennes captures conservées pour l'historique (thème verre gris translucide, avant la refonte v1.1.0).

@@ -12,6 +12,12 @@ object Prefs {
     private const val K_HIDDEN = "island_hidden"
     private const val K_EVER_OK = "ever_ok_"
     private const val K_LAST_ALERT = "last_alert_hash"
+    private const val K_THEME = "theme"
+    private const val K_ARRANGEMENT = "arrangement"
+    private const val K_SIZE = "island_size"
+    private const val K_RIM = "rim_thickness_dp"
+    private const val K_HAPTIC = "haptic_enabled"
+    private const val K_AUTOHIDE_FS = "autohide_fullscreen"
 
     private var sp: SharedPreferences? = null
 
@@ -38,6 +44,45 @@ object Prefs {
     var hiddenByUser: Boolean
         get() = p().getBoolean(K_HIDDEN, false)
         set(v) { p().edit().putBoolean(K_HIDDEN, v).apply() }
+
+    // ---------------------------------------------------------------- apparence et disposition (v1.1.0)
+
+    var theme: IslandTheme
+        get() = try {
+            IslandTheme.valueOf(p().getString(K_THEME, IslandTheme.APPLE_BLACK.name) ?: IslandTheme.APPLE_BLACK.name)
+        } catch (_: Throwable) {
+            IslandTheme.APPLE_BLACK
+        }
+        set(v) { p().edit().putString(K_THEME, v.name).commit() }
+
+    var arrangement: IslandArrangement
+        get() = try {
+            IslandArrangement.valueOf(p().getString(K_ARRANGEMENT, IslandArrangement.INTEGRATED_BAR.name) ?: IslandArrangement.INTEGRATED_BAR.name)
+        } catch (_: Throwable) {
+            IslandArrangement.INTEGRATED_BAR
+        }
+        set(v) { p().edit().putString(K_ARRANGEMENT, v.name).commit() }
+
+    var islandSize: IslandSize
+        get() = try {
+            IslandSize.valueOf(p().getString(K_SIZE, IslandSize.NORMAL.name) ?: IslandSize.NORMAL.name)
+        } catch (_: Throwable) {
+            IslandSize.NORMAL
+        }
+        set(v) { p().edit().putString(K_SIZE, v.name).commit() }
+
+    var rimThicknessDp: Float
+        get() = try { p().getFloat(K_RIM, 1.1f).coerceIn(0.6f, 2.6f) } catch (_: Throwable) { 1.1f }
+        set(v) { p().edit().putFloat(K_RIM, v.coerceIn(0.6f, 2.6f)).commit() }
+
+    var hapticEnabled: Boolean
+        get() = p().getBoolean(K_HAPTIC, true)
+        set(v) { p().edit().putBoolean(K_HAPTIC, v).apply() }
+
+    /** Masquer automatiquement l'île sur une appli en plein écran (jeu, vidéo, immersif). */
+    var autoHideFullscreen: Boolean
+        get() = p().getBoolean(K_AUTOHIDE_FS, true)
+        set(v) { p().edit().putBoolean(K_AUTOHIDE_FS, v).commit() }
 
     fun wasEverOk(id: String): Boolean = p().getBoolean(K_EVER_OK + id, false)
 

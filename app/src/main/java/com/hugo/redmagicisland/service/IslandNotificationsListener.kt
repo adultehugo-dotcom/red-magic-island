@@ -15,7 +15,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.hugo.redmagicisland.core.ActiveNotification
 import com.hugo.redmagicisland.core.MediaState
+import com.hugo.redmagicisland.core.NotifAction
 import com.hugo.redmagicisland.core.NotifGlyph
 import com.hugo.redmagicisland.data.MediaCommand
 import com.hugo.redmagicisland.data.Repository
@@ -50,6 +52,8 @@ class IslandNotificationsListener : NotificationListenerService() {
         super.onListenerConnected()
         instance = this
         connected = true
+        notifInitialized = false
+        prevNotificationKeys = emptySet()
         try {
             refreshNotifications()
         } catch (_: Throwable) {
@@ -68,6 +72,7 @@ class IslandNotificationsListener : NotificationListenerService() {
         } catch (_: Throwable) {
         }
         Repository.updateMedia(MediaState())
+        Repository.updateActiveNotifications(emptyList(), newEvent = false)
         super.onListenerDisconnected()
     }
 
@@ -92,29 +97,77 @@ class IslandNotificationsListener : NotificationListenerService() {
     // ------------------------------------------------------------------ notifications
 
     private fun refreshNotifications() {
-        val out = ArrayList<NotifGlyph>()
-        var overflow = 0
+        val outGlyphs = ArrayList<NotifGlyph>()
+        val full = ArrayList<ActiveNotification>()
+        var total = 0
         try {
             val list: Array<StatusBarNotification> = activeNotifications ?: return
+            val sorted = list.sortedByDescending { it.notification?.`when` ?: it.postTime }
             val seenPackages = HashSet<String>()
-            val sorted = list.sortedByDescending { it.notification?.`when` ?: 0L }
             for (sbn in sorted) {
                 val n: Notification = sbn.notification ?: continue
                 if (sbn.packageName == packageName) continue
                 if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) continue
+                // FRAGILE-OS: les notifications persistantes (musique, services de premier plan) ne
+                // doivent ni étirer l'île ni apparaître comme une alerte.
+                val ongoing = (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)) != 0
+                if (ongoing) continue
                 if (!seenPackages.add(sbn.packageName)) continue
-                if (out.size >= MAX_GLYPHS) {
-                    overflow++
-                    continue
+                total++
+                if (full.size >= MAX_ACTIVE) continue
+                val key = "${sbn.packageName}:${sbn.id}:${sbn.tag}:${sbn.postTime}"
+                val extras = n.extras
+                val title = try {
+                    extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+                } catch (_: Throwable) {
+                    ""
                 }
-                val key = "${sbn.packageName}:${n.`when`}"
-                out.add(NotifGlyph(key, loadSmallIcon(sbn, n)))
+                val text = try {
+                    (extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                        ?: extras?.getCharSequence(Notification.EXTRA_TEXT)
+                        ?: extras?.getCharSequence(Notification.EXTRA_SUMMARY_TEXT))?.toString()?.trim().orEmpty()
+                } catch (_: Throwable) {
+                    ""
+                }
+                val appLabel = try {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
+                } catch (_: Throwable) {
+                    sbn.packageName
+                }
+                val icon = loadSmallIcon(sbn, n)
+                val actions = try {
+                    n.actions?.take(3)?.map { NotifAction(it.title?.toString().orEmpty(), it.actionIntent) } ?: emptyList()
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+                full.add(
+                    ActiveNotification(
+                        key = key,
+                        packageName = sbn.packageName,
+                        appLabel = appLabel,
+                        title = title,
+                        text = text,
+                        smallIcon = icon,
+                        badgeLetter = appLabel.take(1).uppercase(),
+                        badgeColor = 0xFF2C6BED.toInt(),
+                        actions = actions,
+                        whenMs = sbn.postTime,
+                        ongoing = ongoing,
+                    )
+                )
+                if (outGlyphs.size < MAX_GLYPHS) outGlyphs.add(NotifGlyph(key, icon))
             }
         } catch (_: Throwable) {
             // FRAGILE-OS: getActiveNotifications() peut lever SecurityException si l'accès est révoqué.
             return
         }
-        Repository.updateNotifications(out, overflow)
+        val overflow = (total - MAX_GLYPHS).coerceAtLeast(0)
+        val newKeys = full.map { it.key }.toHashSet()
+        val isNew = notifInitialized && full.any { it.key !in prevNotificationKeys }
+        notifInitialized = true
+        prevNotificationKeys = newKeys
+        Repository.updateNotifications(outGlyphs, overflow)
+        Repository.updateActiveNotifications(full, isNew)
     }
 
     private fun loadSmallIcon(sbn: StatusBarNotification, n: Notification): Drawable? {
@@ -124,10 +177,8 @@ class IslandNotificationsListener : NotificationListenerService() {
         } catch (_: Throwable) {
         }
         try {
-            @Suppress("DEPRECATION")
-            val iconRes = n.icon
             val res = packageManager.getResourcesForApplication(sbn.packageName)
-            return res.getDrawable(iconRes, null)
+            return res.getDrawable(n.icon, null)
         } catch (_: Throwable) {
         }
         return null
@@ -214,6 +265,7 @@ class IslandNotificationsListener : NotificationListenerService() {
             )
         }
         activeController = best
+        activePackage = best?.packageName ?: ""
         Repository.updateMedia(bestState ?: MediaState())
     }
 
@@ -235,6 +287,10 @@ class IslandNotificationsListener : NotificationListenerService() {
 
     companion object {
         const val MAX_GLYPHS = 3
+        const val MAX_ACTIVE = 5
+
+        @Volatile private var notifInitialized = false
+        @Volatile private var prevNotificationKeys: Set<String> = emptySet()
 
         @Volatile var connected: Boolean = false
             private set
@@ -243,6 +299,7 @@ class IslandNotificationsListener : NotificationListenerService() {
         @Volatile private var watching = false
         @Volatile private var controllers: List<MediaController> = emptyList()
         @Volatile private var activeController: MediaController? = null
+        @Volatile private var activePackage: String = ""
         @Volatile private var artCacheKey: String = ""
         @Volatile private var artCache: Bitmap? = null
 

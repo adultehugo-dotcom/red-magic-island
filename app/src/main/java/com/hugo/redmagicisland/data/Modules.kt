@@ -26,6 +26,7 @@ import com.hugo.redmagicisland.core.RingerMode
 import com.hugo.redmagicisland.service.IslandAccessibilityService
 import com.hugo.redmagicisland.service.IslandNotificationsListener
 import com.hugo.redmagicisland.service.IslandService
+import com.hugo.redmagicisland.core.LayoutPolicy
 import com.hugo.redmagicisland.util.Format
 import java.util.Calendar
 
@@ -44,7 +45,7 @@ interface IslandModule<T> {
     fun read(ctx: Context): ModuleState<T>
 }
 
-/** Exécute un module sans jamais laisser remonter d'exception. */
+/** Exécute un module sans jamais laisser remonter une exception. */
 fun <T> runModule(m: IslandModule<T>, ctx: Context): ModuleState<T> =
     try {
         m.read(ctx)
@@ -381,6 +382,31 @@ object AccessibilityOverlayModule : IslandModule<Boolean> {
     }
 }
 
+object MaskModule : IslandModule<Boolean> {
+    override val id = "masque"
+    override val label = "Masque barre d'état (au-dessus de la barre réelle)"
+    override val critical = false
+
+    // FRAGILE-OS: dépend des couches réelles lues par le service d'accessibilité (AccessibilityWindowInfo.layer).
+    override fun read(ctx: Context): ModuleState<Boolean> {
+        val p = IslandService.displayProof
+        if (!Prefs.islandEnabled) return ModuleState.Ko("île désactivée (aucun masque posé)")
+        val above = p.maskAboveStatusBar
+        return when {
+            above == true -> ModuleState.Ok(
+                true,
+                "masque opaque #000000 couche ${p.maskLayer} > barre ${p.statusBarLayer} — une seule rangée d'icônes (celle de l'île)",
+            )
+            above == false -> ModuleState.Ko("ÉCHEC : masque couche ${p.maskLayer} ≤ barre ${p.statusBarLayer} (sous la barre réelle)")
+            p.maskLayer != null && p.statusBarLayer == null ->
+                ModuleState.Ko("masque présent (couche ${p.maskLayer}) mais barre d'état non listée : ordre non vérifié")
+            p.maskLayer == null && p.windowLive ->
+                ModuleState.Ko("non vérifié — couche du masque non listée par l'accessibilité")
+            else -> ModuleState.Ko("non vérifié : ${p.placement}")
+        }
+    }
+}
+
 object BlurModule : IslandModule<Boolean> {
     override val id = "flou"
     override val label = "Flou d'arrière-plan système"
@@ -441,6 +467,7 @@ val ALL_MODULES: List<IslandModule<*>> = listOf(
     OverlayModule,
     ServiceModule,
     OverlayAttachedModule,
+    MaskModule,
     AccessibilityOverlayModule,
     ListenerAccessModule,
     ListenerConnectedModule,

@@ -21,6 +21,13 @@ data class WindowProbe(
     val listAvailable: Boolean,
     val statusBarLayer: Int?,
     val islandLayer: Int?,
+    /** Couche de notre masque de barre d'état ('RedMagicIslandMask'). */
+    val maskLayer: Int? = null,
+    /**
+     * true = une appli est probablement en plein écran immersif : AUCUNE fenêtre de barre d'état
+     * n'est visible ET une fenêtre d'application occupe tout l'écran. Sert au masquage automatique.
+     */
+    val fullscreenLikely: Boolean = false,
     val source: String,
     val raw: String = "",
 )
@@ -71,7 +78,14 @@ class IslandAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Rien : l'appli ne lit pas le contenu des autres applis.
+        // Aucun texte n'est lu. Seuls les changements de fenêtres servent à détecter le plein écran.
+        val type = event?.eventType ?: return
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            try {
+                IslandService.onWindowsChanged()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     override fun onInterrupt() {}
@@ -152,7 +166,7 @@ class IslandAccessibilityService : AccessibilityService() {
         fun probeWindows(): WindowProbe {
             val svc = instance
             if (svc == null || !connected) {
-                return WindowProbe(false, false, null, null, "service d'accessibilité non connecté")
+                return WindowProbe(false, false, null, null, source = "service d'accessibilité non connecté")
             }
             val wins: List<AccessibilityWindowInfo> = try {
                 svc.windows ?: emptyList()
@@ -160,7 +174,7 @@ class IslandAccessibilityService : AccessibilityService() {
                 emptyList()
             }
             if (wins.isEmpty()) {
-                return WindowProbe(false, true, null, null, "fenêtres d'accessibilité : liste vide")
+                return WindowProbe(false, true, null, null, source = "fenêtres d'accessibilité : liste vide")
             }
             val dm = svc.resources.displayMetrics
             val screenW = dm.widthPixels
@@ -168,6 +182,8 @@ class IslandAccessibilityService : AccessibilityService() {
             var statusVisible = false
             var statusLayer: Int? = null
             var islandLayer: Int? = null
+            var maskLayer: Int? = null
+            var fullAppWindow = false
             val raw = StringBuilder()
             for (w in wins) {
                 val r = Rect()
@@ -189,11 +205,19 @@ class IslandAccessibilityService : AccessibilityService() {
                     statusVisible = true
                     statusLayer = layer
                 }
+                val ours = title.startsWith("RedMagicIsland")
+                if (title == "RedMagicIslandMask") maskLayer = layer
                 // La fenêtre de l'île porte le titre « RedMagicIsland » (le masque et le tap extérieur sont exclus).
                 if (title == "RedMagicIsland" ||
                     (title.startsWith("RedMagicIsland") && !title.contains("Mask") && !title.contains("Outside"))
                 ) {
                     islandLayer = layer
+                }
+                // FRAGILE-OS: détection du plein écran par les bornes des fenêtres (aucune lecture de contenu).
+                if (!ours && w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    r.top <= 2 && r.width() >= screenW * 92 / 100 && r.height() >= screenH * 92 / 100
+                ) {
+                    fullAppWindow = true
                 }
             }
             return WindowProbe(
@@ -201,6 +225,8 @@ class IslandAccessibilityService : AccessibilityService() {
                 listAvailable = true,
                 statusBarLayer = statusLayer,
                 islandLayer = islandLayer,
+                maskLayer = maskLayer,
+                fullscreenLikely = !statusVisible && fullAppWindow,
                 source = "fenêtres d'accessibilité (${wins.size})",
                 raw = raw.toString(),
             )

@@ -2,6 +2,7 @@ package com.hugo.redmagicisland
 
 import com.hugo.redmagicisland.core.IslandWindowType
 import com.hugo.redmagicisland.core.computeDisplayVerdict
+import com.hugo.redmagicisland.core.formatRemovalError
 import com.hugo.redmagicisland.core.planWindowTypes
 import com.hugo.redmagicisland.core.runOverlayPlan
 import org.junit.Assert.assertEquals
@@ -138,6 +139,8 @@ class DisplayPolicyTest {
         islandLayer: Int? = null,
         statusLayer: Int? = null,
         hasMask: Boolean = false,
+        islandSeen: Boolean = false,
+        removeError: String? = null,
     ) = computeDisplayVerdict(
         islandEnabled = islandEnabled,
         hasView = hasView,
@@ -151,6 +154,8 @@ class DisplayPolicyTest {
         islandLayer = islandLayer,
         statusBarLayer = statusLayer,
         hasMask = hasMask,
+        islandSeenByAccessibility = islandSeen,
+        lastRemoveError = removeError,
     )
 
     @Test fun noWindowIsNeverLiveAndReportsDisabledOrError() {
@@ -218,5 +223,67 @@ class DisplayPolicyTest {
         assertEquals(false, v.aboveStatusBar)
         assertTrue(v.placement.startsWith("sous la barre d'état (repli vérifié"))
         assertEquals("TYPE_ACCESSIBILITY_OVERLAY (accessibilité)", v.typeLabel)
+    }
+
+    // ------------------------------------------------------------------ preuve honnête (v1.0.3)
+
+    @Test fun seenByAccessibilityNeverReportsNoWindowWhenIslandDisabled() {
+        // Cas exact de la capture v1.0.2 : interrupteur éteint, aucune vue suivie, mais la sonde
+        // voit 'RedMagicIsland' 409x162@0 à la couche 3.
+        val v = verdict(
+            islandEnabled = false, hasView = false, attached = false, shown = false,
+            windowVisibility = 8, type = null, islandSeen = true, islandLayer = 3, statusLayer = 1,
+        )
+        assertFalse(v.windowLive)
+        assertTrue(v.typeLabel != "aucune")
+        assertTrue(v.typeLabel.contains("vue par l'accessibilité"))
+        assertFalse(v.placement.contains("aucune fenêtre"))
+        assertTrue(v.placement.contains("couche 3"))
+        assertTrue(v.placement.contains("retrait non confirmé"))
+    }
+
+    @Test fun seenByAccessibilityWhenEnabledReportsUntrackedWindow() {
+        val v = verdict(
+            islandEnabled = true, hasView = false, attached = false, shown = false,
+            windowVisibility = 8, type = null, islandSeen = true, islandLayer = 31,
+        )
+        assertTrue(v.typeLabel != "aucune")
+        assertTrue(v.placement.contains("sans vue suivie par le service"))
+        assertFalse(v.placement.contains("aucune fenêtre"))
+    }
+
+    @Test fun removalFailureNamesReasonAndCallStack() {
+        val err = formatRemovalError(
+            "RedMagicIsland",
+            "wm=android.view.WindowManagerImpl@1a2b type=TYPE_ACCESSIBILITY_OVERLAY",
+            IllegalStateException("token invalide"),
+        )
+        assertTrue(err.contains("RedMagicIsland"))
+        assertTrue(err.contains("WindowManagerImpl@1a2b"))
+        assertTrue(err.contains("TYPE_ACCESSIBILITY_OVERLAY"))
+        assertTrue(err.contains("IllegalStateException"))
+        assertTrue(err.contains("token invalide"))
+        assertTrue(err.contains("at ")) // début de la pile d'appels
+
+        val v = verdict(
+            islandEnabled = false, hasView = false, attached = false, shown = false,
+            windowVisibility = 8, type = null, islandSeen = true, islandLayer = 3,
+            removeError = err,
+        )
+        assertTrue(v.placement.contains("retrait en échec"))
+        assertTrue(v.placement.contains("retrait de 'RedMagicIsland'"))
+        assertTrue(v.typeLabel != "aucune")
+    }
+
+    @Test fun displayProofLinesExposeProbePresenceAndRemovalError() {
+        val p = com.hugo.redmagicisland.core.DisplayProof(
+            probeIslandSeen = true, islandLayer = 3, lastRemoveError = "retrait de 'RedMagicIsland' échoué",
+        )
+        val lines = p.lines().toMap()
+        assertEquals("OUI (couche 3)", lines["Fenêtre d'île vue (accessibilité)"])
+        assertEquals("retrait de 'RedMagicIsland' échoué", lines["Dernier échec de retrait"])
+        val q = com.hugo.redmagicisland.core.DisplayProof()
+        assertEquals("non", q.lines().toMap()["Fenêtre d'île vue (accessibilité)"])
+        assertEquals("aucun", q.lines().toMap()["Dernier échec de retrait"])
     }
 }

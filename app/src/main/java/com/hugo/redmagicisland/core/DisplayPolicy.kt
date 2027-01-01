@@ -83,6 +83,28 @@ fun <H> runOverlayPlan(
     return OverlayAttemptResult(null, null, lastError)
 }
 
+/**
+ * Le masque de barre d'état est-il vérifié AU-DESSUS de la barre réelle ?
+ * null = non vérifiable (masque non posé, ou couches non listées par le service d'accessibilité) :
+ * on n'écrit jamais « OK » sans mesure réelle.
+ */
+fun maskAboveStatusBar(maskLayer: Int?, statusBarLayer: Int?, maskAttached: Boolean): Boolean? = when {
+    !maskAttached -> null
+    maskLayer != null && statusBarLayer != null -> maskLayer > statusBarLayer
+    else -> null
+}
+
+/**
+ * Ligne honnête « une seule rangée d'icônes ».
+ * Elle n'est vraie que si le masque noir opaque est mesuré au-dessus de la barre réelle : la rangée
+ * système est alors entièrement recouverte et seule la rangée dessinée par l'île est visible.
+ */
+fun singleIconRowVerdict(maskAbove: Boolean?, maskAttached: Boolean): String = when {
+    maskAbove == true && maskAttached -> "OUI — masque opaque #000000 plein écran au-dessus de la barre réelle (une seule rangée, celle de l'île)"
+    maskAbove == false -> "NON — le masque est sous la barre réelle : deux rangées possibles"
+    else -> "non vérifié (couches du masque ou de la barre non listées)"
+}
+
 /** Verdict honnête de la Preuve d'affichage, calculé à partir de l'état réel de la vue et des couches mesurées. */
 data class DisplayVerdict(
     val typeLabel: String,
