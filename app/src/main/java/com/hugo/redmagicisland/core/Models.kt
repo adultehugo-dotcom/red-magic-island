@@ -92,6 +92,10 @@ data class DisplayProof(
     val windowLive: Boolean = false,
     /** Liste brute des fenêtres lues par le service d'accessibilité (types, titres, bornes, couches). */
     val probeRaw: String = "",
+    /** true = le service d'accessibilité voit une fenêtre d'île ('RedMagicIsland') sur l'écran. */
+    val probeIslandSeen: Boolean = false,
+    /** Raison + pile d'appels du dernier retrait de fenêtre en échec (null = aucun). */
+    val lastRemoveError: String? = null,
 ) {
     private fun ouiNon(b: Boolean): String = if (b) "oui" else "non"
 
@@ -110,6 +114,8 @@ data class DisplayProof(
         "Taille / position" to size.ifEmpty { "—" },
         "Écran / barre d'état" to "${screenW}×${screenH} px, barre ${statusBarHeight}px, topY ${topY}px",
         "Dernière erreur addView" to (lastError ?: "aucune"),
+        "Fenêtre d'île vue (accessibilité)" to if (probeIslandSeen) "OUI (couche ${islandLayer ?: "?"})" else "non",
+        "Dernier échec de retrait" to (lastRemoveError ?: "aucun"),
         "policy_control brut" to policyControl.ifEmpty { "(vide)" },
         "Barre d'état réellement visible" to when (statusBarVisible) {
             true -> "OUI"
