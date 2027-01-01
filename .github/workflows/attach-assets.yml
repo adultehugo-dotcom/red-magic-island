@@ -1,7 +1,7 @@
-name: Attach release assets (v1.1.0)
+name: Attach release assets (v1.2.0)
 
-# Reconstruit l'APK release signé (tests inclus), vérifie la signature, puis l'attache à la release v1.1.0
-# avec les captures de docs/captures/v1.1.0/ (régénérées par les tests Robolectric).
+# Reconstruit l'APK release signe (tests inclus), verifie la signature, puis l'attache a la release v1.2.0
+# avec les captures de docs/captures/v1.2.0/ (regenerees par les tests Robolectric).
 on:
   workflow_dispatch:
 
@@ -28,28 +28,28 @@ jobs:
       - name: Lint Android
         run: gradle --no-daemon lintDebug
 
-      - name: APK release signé
+      - name: APK release signe
         run: gradle --no-daemon assembleRelease
 
-      - name: Vérifier signature et version
+      - name: Verifier signature et version
         run: |
           BT="$ANDROID_HOME/build-tools/36.0.0"
           APK=app/build/outputs/apk/release/app-release.apk
           "$BT/apksigner" verify --print-certs "$APK"
           "$BT/aapt2" dump badging "$APK" | grep -E "^package:|uses-permission: name='android.permission.VIBRATE'"
-          cp "$APK" red-magic-island-1.1.0.apk
-          sha256sum red-magic-island-1.1.0.apk
+          cp "$APK" red-magic-island-1.2.0.apk
+          sha256sum red-magic-island-1.2.0.apk
 
-      - name: Publier APK et captures dans la release v1.1.0
+      - name: Publier APK et captures dans la release v1.2.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.1.0"
+          TAG="v1.2.0"
           gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "Red Magic Island v1.1.0" --notes-file docs/release-v1.1.0.md
-          gh release upload "$TAG" red-magic-island-1.1.0.apk --clobber
+            gh release create "$TAG" --title "Red Magic Island v1.2.0" --notes-file docs/release-v1.2.0.md
+          gh release upload "$TAG" red-magic-island-1.2.0.apk --clobber
           shopt -s nullglob
-          FILES=(docs/captures/v1.1.0/*.jpg)
+          FILES=(docs/captures/v1.2.0/*.jpg)
           if [ ${#FILES[@]} -gt 0 ]; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
           fi
