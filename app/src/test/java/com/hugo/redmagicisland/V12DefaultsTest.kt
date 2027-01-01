@@ -42,6 +42,7 @@ class V12DefaultsTest {
         assertEquals("Île iPhone par défaut (pilule seule, pas de bande noire)", IslandDisplayMode.IPHONE, Prefs.displayMode)
         assertFalse("Les notifications normales restent hors de l'île par défaut", Prefs.notificationsInIsland)
         assertEquals("Thème Noir Apple par défaut", IslandTheme.APPLE_BLACK, Prefs.theme)
+        assertTrue("v1.3.0 : les notifications d'activité en double sont masquées par défaut", Prefs.hideDuplicateNotifications)
     }
 
     @Test fun displayModeAndNotificationsInIslandPersist() {

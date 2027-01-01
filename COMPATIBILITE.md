@@ -1,4 +1,4 @@
-# Compatibilité — Red Magic Island 1.2.0
+# Compatibilité — Red Magic Island 1.3.0
 
 Guide pour Hugo et pour la prochaine IA qui devra adapter l'appli après une mise à jour de RedMagic OS.
 Chaque source de donnée est un module isolé (`app/src/main/java/com/hugo/redmagicisland/data/Modules.kt`).
@@ -9,12 +9,12 @@ Les points sensibles sont marqués `// FRAGILE-OS:` dans le code (`grep -rn "FRA
 | Élément | Valeur |
 |---|---|
 | Package | `com.hugo.redmagicisland` (stable, ne jamais changer) |
-| versionCode / versionName | 6 / 1.2.0 |
+| versionCode / versionName | 7 / 1.3.0 |
 | minSdk / compileSdk / targetSdk | 31 / 36 / 36 |
 | Kotlin / AGP / Gradle | 2.2.20 / 8.13.2 / 8.14.3 |
 | Compose | BOM 2025.12.01, activity-compose 1.11.0, lifecycle-runtime-compose 2.9.4 |
 | Keystore | `keystore/red-magic-island.jks`, alias `redmagicisland`, SHA-256 `f497bdae8dcf4540f9f9f09ce513ea91974aacdf614d539105090f4b80a36402` |
-| Testé sur | Compilation SDK 36, **70 tests unitaires JUnit** (9 `ActivityLayoutTest`, 5 `V12DefaultsTest`, 6 `IslandGestureTest` — gestes réels sur `IslandView`, 7 `IslandScreenshotTest` — 23 captures + contrôles pixels transparence/opacité/géométrie, 18 `DisplayPolicyTest`, 7 `StyleLayoutTest`, 7 `FormatTest`, 7 `AlertPolicyTest`, 4 `RepositoryAlertTest`), rendu JVM Robolectric (SDK 35, 1216×760 @ 520 dpi, 23 captures dans `docs/captures/v1.2.0/`), lint (0 erreur) et `assembleRelease` signé — **pas sur le RedMagic 11 Pro réel** (rendu GPU AGSL « Verre », ordre des couches sur REDMAGICOS, transparence réelle autour de la pilule, sources d'activités réelles, haptique à confirmer) |
+| Testé sur | Compilation SDK 36, **77 tests unitaires JUnit** (`V13CorrectionsTest` 7, `IslandScreenshotTest` 7 — 36 captures + contrôles pixels bande/rangée/fenêtre/ronds gris/thèmes/animations, `ActivityLayoutTest` 9, `V12DefaultsTest` 5, `IslandGestureTest` 6, `DisplayPolicyTest` 18, `StyleLayoutTest` 7, `FormatTest` 7, `AlertPolicyTest` 7, `RepositoryAlertTest` 4), rendu JVM Robolectric (SDK 35, 1216×760 @ 520 dpi, 36 captures dans `docs/captures/v1.3.0/`), lint (0 erreur) et `assembleRelease` signé (versionCode 7 / 1.3.0, SHA-256 `eaf6126a…b8774`) — **pas sur le RedMagic 11 Pro réel** (ordre réel des couches de la bande sur REDMAGICOS, sourdine réelle Spotify/Maps, gestes au doigt, 120/144 Hz, haptique à confirmer) |
 
 ### Téléphone de Hugo (relevé dans l'onglet Diagnostic de la v1.0.0)
 
@@ -30,6 +30,38 @@ ro.product.model              = NX809J
 ro.build.fingerprint          = REDMAGIC/NX809J-EEA/NX809J:16/BQ2A.250705.001-BP2A.250605.031.A3/20261030.212029:user/release-keys
 Écran                         = 1216 × 2688 px, 520 dpi
 ```
+
+## Nouveautés v1.3.0 — corrections de la vidéo test
+
+Version **1.3.0 / versionCode 7**, même package, même keystore, même signature `f497bdae…a36402`. Détail et preuves : `docs/release-v1.3.0.md`.
+
+### Ce qui change
+
+- **Deux fenêtres de haut d'écran** :
+  1. **Bande d'état** (`maskView`, titre `RedMagicIslandMask`, `TYPE_ACCESSIBILITY_OVERLAY`, pleine largeur, hauteur `bandHeightPx() = max(statusBarHeightPx, pilule + 2×2 dp)` = 123,5 px sur RedMagic, y = 0, **NOIRE OPAQUE**, `FLAG_NOT_TOUCHABLE`) : c'est une `IslandView` en mode `bandOnly = true` (`previewMode = true`, `host = null`) qui dessine `#000000` plein largeur + la rangée redessinée. Non tactile : le volet de notifications s'ouvre toujours en glissant du haut. Réservation centrale : `maskView.reservedWidthPx = island.currentRowReservedWidthPx()` (`rowReservationActive = true`) mis à jour dans `onIslandGeometry()` à chaque image du ressort ; 0 = rangée entière quand la forme est sous la rangée.
+  2. **Île** (`IslandView`, titre `RedMagicIsland`) : `overStatusBar = false`, `bandOffsetPx = bandHeightPx()` (0 en repli sous la barre), `screenWidthPx = screenW`, `statusBarHeightPx`. Sa géométrie (`computeGeo()`) donne une fenêtre de la taille de la forme + 8 dp de marge (centrée par `Gravity.TOP | Gravity.CENTER_HORIZONTAL`, `y = 0` en accessibilité, `barre + 4 dp` en repli), hauteur = max(bande + marge, bas forme + marge) — **jamais de y négatif, plus de `FLAG_LAYOUT_NO_LIMITS`**.
+- **Géométrie v1.3 (`IslandView.computeGeo`)** : `bandH` = `bandOffsetPx` (ou hauteur auto si `overStatusBar`), `pillTop = (bandH − 34 dp)/2`, `statusRowBottom = bandH/2 + 11 dp`, `cardTop = max(bandH − 6 dp, statusRowBottom + 1 dp)`, `tTop = e^0,32` (descente rapide sous la rangée), `tW = e^3,2` (élargissement seulement une fois descendue), `tH = e^1,15`, dépassement max 1,06 ; `contentAlpha = smoothstep(0,28; 0,68; e)`, `compactAlpha = 1 − smoothstep(0,25; 0,62; e)` ; `rowReservedW` = largeur du groupe si la forme croise `bandH/2 + 10 dp`, sinon 0.
+- **Bande + rangée (`IslandView`)** : `buildStatusSlots()` gauche = heure (prio 100), 144Hz (74), glyphes de notifications réels max 3 (80−i, `drawable == null` ignoré), débordement `+N` (70) ; droite = vitesse sur 2 lignes (86), Wi-Fi (90), signal 4 barres (88), batterie avec % dedans (100), Bluetooth (60). `fitSlots()` (LayoutPolicy) garde par priorité ce qui tient dans `avail = (windowW − reserved)/2 − 14 dp − 4 dp`. `currentStatusBounds()` exposé pour les tests.
+- **Sourdine des doublons (`IslandNotificationsListener`)** : `ActivityClassifier.isLiveOngoing(category, kind, hasChrono, hasProgress)` filtre les notifications permanentes génériques ; `extractNavCompact(title, text)` extrait « 210 m » / « 1,2 km » / « 12 min » (jamais « GPS ») ; `LiveActivity.sourceKey = sbn.key` ; `loadArt` = `METADATA_KEY_ALBUM_ART ?: METADATA_KEY_ART` validé ≥ 64 px (plus de `DISPLAY_ICON`) ; `ActivityMerge.merge(media, notifs, blocked)` ; `snoozeNotification(key, 180 s)` des sources d'activités et des notifications MediaStyle / package du lecteur, renouvelé toutes les 110 s tant que l'activité vit (`snoozeRenew`), cache `snoozedActs` validé par `snoozedNotifications` (API 30+), `unsnoozeAll()` efface seulement le suivi (Android n'expose pas d'annulation de sourdine : retour ≤ 3 min). `Prefs.hideDuplicateNotifications` (défaut `true`, option Réglages). Statut : « doublons masqués : N sourdine(s), R refus ».
+- **Plein écran** : `shouldAutoHideFullscreen(pref, fullscreenDetected, consecutiveDetections, activeActivities, shadeOpen)` → masquage seulement si option active, **aucune activité**, tiroir fermé (`WindowProbe.shadeOpen` = fenêtre TYPE_SYSTEM ≥ moitié écran), et `fullscreenConsecutive >= 2` (2ᵉ contrôle 350 ms après). `onDataChanged()` réaffiche immédiatement l'île si une activité démarre pendant le masquage.
+- **Animations** : `core/IslandSpring.kt` (STIFFNESS 170, DAMPING_RATIO 0,78, MAX_OVERSHOOT 0,06 ; `sample`, `overshootPeak`, `settlingTimeSec`). `IslandView` : `setState` → `SpringAnimation(expansionProp)` (`stiffness = 170`, `dampingRatio = 0,78`), présence du cercle → ressort 420 / 0,62 (`presenceProp`), `swapActivities(direction)` → glissement croisé 300 ms (`swapDir`, `swapOldPrimary/Secondary`), `selectPrimaryById(id)` sans animation pour l'appui long sur le cercle. Onde : `scheduleFramesIfNeeded()` ~60 i/s (`postInvalidateOnAnimation`) seulement si onde visible (musique en pilule, enregistrement) ou échange en cours.
+- **Diagnostic** : `DiagStatus` (OK, FAIL, INFO, NOT_USED, UNVERIFIED), `ModuleDiag.status`, `diagStatusFor()` (`immersif` et `flou` → NOT_USED ; `masque` non vérifiable → UNVERIFIED ; sinon OK/FAIL/INFO). UI : une ligne par module (libellé `weight(1f)`, badge d'état à droite, explication dessous) ; preuve et téléphone en lignes verticales.
+- **Hôtes / API** : `IslandView.Host.onSwitchActivity(direction: Int)` (signature changée), `onIslandGeometry(windowW, windowH, 0, expansion)` appelé à chaque image ; `bandOnly`, `bandOffsetPx`, `reservedWidthPx`, `rowReservationActive` ; `IslandService` : plus de `StatusBarMaskView` (fichier conservé inutilisé), `maskView` est la bande `IslandView` ; `updateMaskBand()` met à jour thème/mode/taille/données/réservation ; preuve : `maskLayer = probe.maskLayer ?: (île si accessibilité)`, `singleIconRow = singleIconRowVerdict(maskAbove, bandAttached)` en accessibilité sinon « repli sous la barre d'état ».
+- **Tests** : `V13CorrectionsTest` (7), `IslandScreenshotTest` réécrit (7 tests, 36 captures `docs/captures/v1.3.0/`), `IslandGestureTest` (`onSwitchActivity(direction)`), `V12DefaultsTest` (+ défaut `hideDuplicateNotifications`).
+
+### Limites v1.3.0
+
+- La rangée du haut est **redessinée par l'appli** (mêmes données réelles : `StatusSnapshot` heure/batterie/vitesse/Wi-Fi/signal/icônes de notifications), pas décalée dans SystemUI : Android ne le permet pas sans root/Shizuku.
+- La sourdine ne peut pas être annulée par API publique : la notification source revient ≤ 3 min après la fin de l'activité (ou immédiatement si l'appli la met à jour / l'annule). Comportement réel de Spotify/Maps sur REDMAGICOS à confirmer.
+- **Pas testé sur le vrai téléphone** : ordre réel des couches bande/île au-dessus de la barre, rendu 120/144 Hz, gestes au doigt, haptique, sources réelles d'activités.
+
+### Vérifications à faire sur le téléphone (v1.3.0)
+
+1. Accueil, appli claire, appli sombre : bande noire + rangée redessinée (heure + icônes à gauche, vitesse/Wi-Fi/signal/batterie à droite), île au centre, rien de coupé ; glisser du haut ouvre le tiroir.
+2. Maps en navigation plein écran → pilule « 210 m » stable ; vidéo/jeu sans activité → l'île s'efface après ~0,7 s et revient ; tiroir ouvert → l'île reste.
+3. Spotify → notification source en sourdine, revient ≤ 3 min après l'arrêt ; option « Masquer les notifications d'activité en double » dans Réglages.
+4. Thèmes Noir Apple / Verre / Néon ; Diagnostic lisible (Non utilisé / Non vérifiable).
+5. Appui long → ouverture ressort ; glissement haut ou tap dehors → repli ; glissement horizontal → échange ; fluidité 144 Hz.
 
 ## Nouveautés v1.2.0 — Île iPhone (transparence autour), Live Activities, gestes
 

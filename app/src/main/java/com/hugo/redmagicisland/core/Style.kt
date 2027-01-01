@@ -6,15 +6,15 @@ enum class IslandTheme(val label: String, val desc: String) {
     NEON("Néon", "Corps noir, bord et accents cyan/violet, texte blanc à fort contraste. Option.")
 }
 
-/** Mode d'affichage de la zone haute. */
+/** Mode d'affichage de la zone haute (v1.3.0 : la rangée système est toujours masquée et redessinée). */
 enum class IslandDisplayMode(val label: String, val desc: String) {
     IPHONE(
         "Île iPhone (recommandé)",
-        "Comme dans la vidéo : seule la pilule est noire, le reste du haut de l'écran reste celui de l'appli (fond transparent autour). La barre d'état réelle à gauche et à droite reste visible, sans icônes inventées.",
+        "Comme sur iPhone : la rangée système est remplacée par une bande noire qui redessine la vraie heure à gauche et la batterie, le Wi-Fi et le signal à droite, autour de l'île. Sous la barre, seule l'île est noire ; le reste de l'écran reste celui de l'appli.",
     ),
     BLACK_BAR(
         "Barre noire intégrée",
-        "Bande noire opaque pleine largeur sur la barre d'état avec heure et batterie façon iPhone. Cache les icônes système quand une appli impose une barre colorée.",
+        "Même bande noire avec toutes les infos en plus (144 Hz, débit réseau, Bluetooth, Wi-Fi, signal, batterie), île au centre. La rangée système est toujours masquée et redessinée.",
     ),
 }
 

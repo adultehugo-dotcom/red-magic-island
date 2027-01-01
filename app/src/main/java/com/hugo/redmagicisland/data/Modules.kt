@@ -384,25 +384,28 @@ object AccessibilityOverlayModule : IslandModule<Boolean> {
 
 object MaskModule : IslandModule<Boolean> {
     override val id = "masque"
-    override val label = "Masque barre d'état (au-dessus de la barre réelle)"
+    override val label = "Bande d'état autour de l'île (rangée redessinée)"
     override val critical = false
 
     // FRAGILE-OS: dépend des couches réelles lues par le service d'accessibilité (AccessibilityWindowInfo.layer).
     override fun read(ctx: Context): ModuleState<Boolean> {
         val p = IslandService.displayProof
-        if (!Prefs.islandEnabled) return ModuleState.Ko("île désactivée (aucun masque posé)")
+        if (!Prefs.islandEnabled) return ModuleState.Ko("non vérifiable ici : île désactivée (aucune fenêtre)")
+        if (p.windowType.contains("APPLICATION")) {
+            return ModuleState.Ko("non vérifiable ici : repli sous la barre d'état (service d'accessibilité non connecté)")
+        }
         val above = p.maskAboveStatusBar
         return when {
             above == true -> ModuleState.Ok(
                 true,
-                "masque opaque #000000 couche ${p.maskLayer} > barre ${p.statusBarLayer} — une seule rangée d'icônes (celle de l'île)",
+                "bande noire opaque #000000 + rangée redessinée autour de l'île — couche ${p.maskLayer} > barre ${p.statusBarLayer} (la vraie rangée système est masquée)",
             )
-            above == false -> ModuleState.Ko("ÉCHEC : masque couche ${p.maskLayer} ≤ barre ${p.statusBarLayer} (sous la barre réelle)")
+            above == false -> ModuleState.Ko("le masque (couche ${p.maskLayer}) est sous la barre réelle (couche ${p.statusBarLayer})")
             p.maskLayer != null && p.statusBarLayer == null ->
-                ModuleState.Ko("masque présent (couche ${p.maskLayer}) mais barre d'état non listée : ordre non vérifié")
+                ModuleState.Ko("non vérifiable ici : fenêtre présente (couche ${p.maskLayer}) mais barre d'état non listée par l'accessibilité")
             p.maskLayer == null && p.windowLive ->
-                ModuleState.Ko("non vérifié — couche du masque non listée par l'accessibilité")
-            else -> ModuleState.Ko("non vérifié : ${p.placement}")
+                ModuleState.Ko("non vérifiable ici : couche de la fenêtre non listée par l'accessibilité")
+            else -> ModuleState.Ko("non vérifiable ici : ${p.placement}")
         }
     }
 }
@@ -417,9 +420,9 @@ object BlurModule : IslandModule<Boolean> {
         val wm = ctx.getSystemService(WindowManager::class.java)
             ?: return ModuleState.Ko("WindowManager absent")
         val enabled = wm.isCrossWindowBlurEnabled
-        // Le flou système n'est plus utilisé du tout : sur Android il floute tout l'écran derrière une fenêtre d'overlay.
-        return if (enabled) ModuleState.Ok(true, "disponible (non utilisé : verre dessiné par l'AGSL)")
-        else ModuleState.Ok(false, "désactivé par le système (verre dessiné par l'AGSL)")
+        // Le flou système n'est pas utilisé : sur Android il floute tout l'écran derrière une fenêtre d'overlay.
+        return if (enabled) ModuleState.Ok(true, "disponible mais non utilisé : le verre est dessiné par l'application")
+        else ModuleState.Ok(false, "désactivé par le système ; non utilisé : le verre est dessiné par l'application")
     }
 }
 
@@ -434,30 +437,17 @@ object RenderEffectModule : IslandModule<Boolean> {
 
 object ImmersiveModule : IslandModule<Boolean> {
     override val id = "immersif"
-    override val label = "Mode immersif système (barre d'état masquée)"
+    override val label = "Mode immersif système (policy_control)"
     override val critical = false
 
     // FRAGILE-OS: Settings.Global "policy_control" = "immersive.status=*" (SystemUI).
-    // Sur REDMAGICOS11.5.9MR1_EA (Android 16), la valeur est écrite mais SystemUI l'ignore :
-    // la barre reste visible. On ne dit donc JAMAIS OK sur la seule valeur écrite ; on vérifie
-    // si une fenêtre de barre d'état est réellement visible grâce au service d'accessibilité.
+    // v1.3.0 : ce mode n'est PLUS utilisé. La barre réelle est masquée par la bande noire opaque
+    // de l'île et la rangée est redessinée autour de l'île. Le diagnostic le dit clairement
+    // (statut « Non utilisé »), sans KO rouge.
     override fun read(ctx: Context): ModuleState<Boolean> {
-        val v = Settings.Global.getString(ctx.contentResolver, "policy_control") ?: ""
-        val written = v.contains("immersive.status=*")
-        val probe = IslandAccessibilityService.probeWindows()
-        if (!probe.listAvailable) {
-            return ModuleState.Ko(
-                if (written) "policy_control écrit mais non vérifié (service d'accessibilité non connecté) : la barre reste visible"
-                else "non appliqué — barre d'état visible",
-            )
-        }
-        if (probe.statusBarWindowVisible) {
-            return ModuleState.Ko(
-                if (written) "policy_control=immersive.status=* écrit mais ignoré par REDMAGICOS : barre d'état toujours visible"
-                else "non appliqué — barre d'état visible",
-            )
-        }
-        return ModuleState.Ok(true, "barre d'état réellement masquée (aucune fenêtre de barre d'état visible)")
+        val v = try { Settings.Global.getString(ctx.contentResolver, "policy_control") ?: "" } catch (_: Throwable) { "" }
+        val suffix = if (v.contains("immersive.status=*")) " (ancienne valeur policy_control encore présente, sans effet)" else ""
+        return ModuleState.Ok(false, "non utilisé dans ce mode : la bande noire de l'île remplace la rangée système$suffix")
     }
 }
 

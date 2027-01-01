@@ -50,6 +50,7 @@ import com.hugo.redmagicisland.core.formatRemovalError
 import com.hugo.redmagicisland.core.maskAboveStatusBar
 import com.hugo.redmagicisland.core.planWindowTypes
 import com.hugo.redmagicisland.core.runOverlayPlan
+import com.hugo.redmagicisland.core.shouldAutoHideFullscreen
 import com.hugo.redmagicisland.core.singleIconRowVerdict
 import com.hugo.redmagicisland.data.MediaCommand
 import com.hugo.redmagicisland.data.Repository
@@ -241,9 +242,7 @@ class IslandService : Service(), IslandView.Host {
                 lastRemoveError = lastRemoveError,
                 maskLayer = probe.maskLayer,
                 maskAboveStatusBar = null,
-                singleIconRow = if (Prefs.displayMode == IslandDisplayMode.IPHONE)
-                    "mode Île iPhone : pas de masque (barre réelle visible à gauche et à droite)"
-                else "non vérifié (service arrêté : aucun masque posé)",
+                singleIconRow = "service arrêté : aucune bande ni rangée affichée",
                 fullscreenDetected = probe.fullscreenLikely,
             )
         }
@@ -287,7 +286,8 @@ class IslandService : Service(), IslandView.Host {
     private var islandParams: WindowManager.LayoutParams? = null
     private var outsideView: View? = null
     private var outsideParams: WindowManager.LayoutParams? = null
-    private var maskView: StatusBarMaskView? = null
+    /** v1.3.0 : vue « bande seule » (pleine largeur, NON tactile) : bande noire + rangée redessinée. */
+    private var maskView: IslandView? = null
     private var maskParams: WindowManager.LayoutParams? = null
     private var screenW = 1080
     private var screenH = 2400
@@ -567,27 +567,27 @@ class IslandService : Service(), IslandView.Host {
         if (visibleStatusTop > 0) statusBarVisibleHint = true
         applyTopY()
         view?.screenWidthPx = screenW.toFloat()
-        updateMaskWindow()
+        view?.statusBarHeightPx = statusBarHeightPx.toFloat()
+        val over = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && !forceBelowStatusBar
+        view?.bandOffsetPx = if (over) bandHeightPx().toFloat() else 0f
+        updateMaskBand()
+        view?.relayout()
     }
 
     private fun collapsedHeightPx(): Int = dp(34f * curSizeScale).coerceAtLeast(1)
 
+    /** Hauteur de la bande noire d'état : la barre réelle, ou au minimum la pilule + 2 marges. */
+    private fun bandHeightPx(): Int = maxOf(statusBarHeightPx, collapsedHeightPx() + 2 * dp(2f * curSizeScale)).coerceAtLeast(1)
+
     /**
-     * Position de la fenêtre de l'île : la forme (capsule) commence à [shapeTopPx] ; la fenêtre
-     * ajoute la marge d'ombre de 8 dp autour. En mode accessibilité, la capsule est centrée
-     * verticalement dans la bande de barre d'état (masque opaque de 107 px sur RedMagic 11 Pro).
+     * Position de la fenêtre de l'île (v1.3.0) : TOUJOURS entièrement dans l'écran.
+     * - au-dessus de la barre réelle (accessibilité) : y = 0, la fenêtre porte la bande noire
+     *   pleine largeur et l'île ; le haut de la pilule et des cartes n'est jamais coupé ;
+     * - repli sous la barre d'état (overlay classique) : la fenêtre commence sous la barre réelle.
      */
     private fun applyTopY() {
-        val collapsedH = collapsedHeightPx()
-        val statusVisible = statusBarVisibleHint ?: true
         val overStatus = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && !forceBelowStatusBar
-        val shapeTop = when {
-            !overStatus && statusVisible -> statusBarHeightPx + dp(4f)
-            overStatus -> ((statusBarHeightPx - collapsedH) / 2).coerceAtLeast(0)
-            cutoutTopPx > statusBarHeightPx / 2 -> cutoutTopPx + dp(2f)
-            else -> ((statusBarHeightPx - collapsedH) / 2).coerceAtLeast(0)
-        }
-        topY = shapeTop - dp(8f)
+        topY = if (overStatus) 0 else statusBarHeightPx + dp(4f)
     }
 
     // ------------------------------------------------------------------ fenêtres
@@ -601,7 +601,6 @@ class IslandService : Service(), IslandView.Host {
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
 
     /** Hôte (Context + WindowManager) à utiliser pour un type de fenêtre donné. */
@@ -670,46 +669,47 @@ class IslandService : Service(), IslandView.Host {
         winCtx = ctx
         winHostLabel = hostLabel
         try {
-            // 1) masque noir au-dessus de la vraie barre d'état (mode accessibilité seulement, JAMAIS de flou ici).
-            //    Ajouté dès que la hauteur de barre est connue, SANS dépendre de la sonde des fenêtres :
-            //    au premier instant la liste d'accessibilité peut être vide ou les insets d'un Service à 0,
-            //    ce qui sautait le masque en v1.0.2 (barre d'état restée visible).
-            if (overStatus && curDisplayMode == IslandDisplayMode.BLACK_BAR && statusBarHeightPx > 0) {
-                val mv = StatusBarMaskView(ctx)
-                // Signale le masque à l'accessibilité pour que sa couche réelle soit lisible par la sonde
-                // de diagnostic (sans cela, Android ne liste pas cette fenêtre non tactile).
-                mv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                mv.contentDescription = "Masque barre d'état"
-                mv.snapshot = Repository.snapshot.value
-                mv.notifications = Repository.notifications.value
-                mv.theme = curTheme
-                mv.arrangement = curArrangement
-                mv.sizeScale = curSizeScale
-                mv.rimThicknessDp = curRimDp
-                val mp = WindowManager.LayoutParams(
-                    screenW, statusBarHeightPx,
+            // 0) bande d'état (v1.3.0) : fenêtre pleine largeur, NOIRE OPAQUE et NON TACTILE, posée
+            //    à y = 0 au-dessus de la barre réelle. Elle masque la vraie rangée et redessine la
+            //    rangée complète (heure, icônes, Wi-Fi, signal, batterie, vitesse) de part et d'autre
+            //    de l'île. Non tactile : le tiroir de notifications s'ouvre toujours en glissant du haut.
+            if (overStatus) {
+                val bv = IslandView(ctx)
+                bv.previewMode = true
+                bv.bandOnly = true
+                bv.host = null
+                bv.blurEnabled = false
+                bv.screenWidthPx = screenW.toFloat()
+                bv.statusBarHeightPx = statusBarHeightPx.toFloat()
+                bv.overStatusBar = true
+                bv.theme = curTheme
+                bv.displayMode = curDisplayMode
+                bv.sizeScale = curSizeScale
+                bv.rimThicknessDp = curRimDp
+                bv.activities = visibleActivities()
+                bv.notifications = Repository.notifications.value
+                bv.snapshot = Repository.snapshot.value
+                val bp = WindowManager.LayoutParams(
+                    screenW, bandHeightPx(),
                     paramsType,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-                    // OPAQUE : la vue est un rectangle noir #000000 plein : le système n'a rien à
-                    // composer avec l'arrière-plan, la vraie barre d'état est totalement couverte.
                     PixelFormat.OPAQUE,
                 )
-                mp.gravity = Gravity.TOP or Gravity.START
-                mp.x = 0
-                mp.y = 0
-                mp.setTitle(MASK_TITLE)
-                mp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                addWindowLogged(w, mv, mp, MASK_TITLE, hostLabel)
-                maskView = mv
-                maskParams = mp
+                bp.gravity = Gravity.TOP or Gravity.START
+                bp.x = 0
+                bp.y = 0
+                bp.setTitle(MASK_TITLE)
+                bp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                addWindowLogged(w, bv, bp, MASK_TITLE, hostLabel)
+                maskView = bv
+                maskParams = bp
                 addedMask = true
             }
 
-            // 2) fenêtre de tap extérieur, ajoutée AVANT l'île pour rester en dessous (jamais de flou :
+            // 1) fenêtre de tap extérieur, ajoutée AVANT l'île pour rester en dessous (jamais de flou :
             //    elle devient plein écran quand l'île est étirée)
             val ov = View(ctx)
             ov.setBackgroundColor(0x00000000)
@@ -737,20 +737,29 @@ class IslandService : Service(), IslandView.Host {
             outsideActive = false
             addedOutside = true
 
-            // 3) fenêtre de l'île, de la taille exacte de la forme (+ marge d'ombre). Jamais de flou système.
+            // 2) fenêtre de l'île (v1.3.0) : de la taille exacte de la forme (+ marge d'ombre),
+            //    centrée horizontalement, posée à y = 0 pour se caler DANS la bande (pilule centrée
+            //    dans la bande, carte ouverte SOUS la rangée redessinée). Jamais hors écran.
+            //    Seules la pilule, le cercle et la carte sont tactiles.
+            applyTopY()
             val v = IslandView(ctx)
             v.host = this
             v.blurEnabled = false
             v.screenWidthPx = screenW.toFloat()
+            v.statusBarHeightPx = statusBarHeightPx.toFloat()
+            v.overStatusBar = false
+            v.bandOffsetPx = if (overStatus) bandHeightPx().toFloat() else 0f
             v.theme = curTheme
             v.displayMode = curDisplayMode
             v.sizeScale = curSizeScale
             v.rimThicknessDp = curRimDp
             v.activities = visibleActivities()
             v.notifications = Repository.notifications.value
+            v.snapshot = Repository.snapshot.value
+            v.media = Repository.media.value
             v.secondSwapped = false
             val p = WindowManager.LayoutParams(
-                dp(126f), dp(50f),
+                dp(140f), dp(70f),
                 paramsType,
                 overlayFlags(),
                 PixelFormat.TRANSLUCENT,
@@ -765,11 +774,7 @@ class IslandService : Service(), IslandView.Host {
             view = v
             addedIsland = true
             overlayAttached = true
-            updateMaskBand()
 
-            v.snapshot = Repository.snapshot.value
-            v.media = Repository.media.value
-            v.activities = visibleActivities()
             v.setState(IslandState.COLLAPSED, animate = false)
             scheduleVerification()
             OverlayLog.i("attemptAddWindows OK : type=${OverlayLog.typeName(paramsType)} hôte=$hostLabel ${OverlayLog.wmLabel(w)}")
@@ -948,29 +953,38 @@ class IslandService : Service(), IslandView.Host {
      * aucune transparence : la rangée système est toujours recouverte par #000000.
      */
     private fun updateMaskBand() {
-        val mv = maskView ?: return
-        val mp = maskParams ?: return
-        val h = statusBarHeightPx.coerceAtLeast(1)
-        if (mp.width != screenW || mp.height != h || mp.x != 0 || mp.y != 0) {
-            updateWindowLogged(mv, mp, MASK_TITLE) {
-                mp.width = screenW
-                mp.height = h
-                mp.x = 0
-                mp.y = 0
+        val bv = maskView ?: return
+        val bp = maskParams ?: return
+        val h = bandHeightPx()
+        if (bp.width != screenW || bp.height != h || bp.x != 0 || bp.y != 0) {
+            updateWindowLogged(bv, bp, MASK_TITLE) {
+                bp.width = screenW
+                bp.height = h
+                bp.x = 0
+                bp.y = 0
             }
         }
-        mv.snapshot = Repository.snapshot.value
-        mv.notifications = Repository.notifications.value
-        mv.theme = curTheme
-        mv.arrangement = curArrangement
-        mv.sizeScale = curSizeScale
-        mv.rimThicknessDp = curRimDp
-        val p = islandParams
-        if (p != null) {
-            val innerW = (p.width - 2f * dp(8f)).coerceAtLeast(0f)
-            mv.availSidePx = ((screenW - innerW) / 2f - dp(4f)).coerceAtLeast(0f)
-        } else {
-            mv.availSidePx = 0f
+        bv.previewMode = true
+        bv.bandOnly = true
+        bv.rowReservationActive = true
+        bv.host = null
+        bv.screenWidthPx = screenW.toFloat()
+        bv.statusBarHeightPx = statusBarHeightPx.toFloat()
+        bv.overStatusBar = true
+        bv.snapshot = Repository.snapshot.value
+        bv.notifications = Repository.notifications.value
+        bv.activities = visibleActivities()
+        bv.theme = curTheme
+        bv.displayMode = curDisplayMode
+        bv.sizeScale = curSizeScale
+        bv.rimThicknessDp = curRimDp
+        view?.let { island ->
+            island.screenWidthPx = screenW.toFloat()
+            island.statusBarHeightPx = statusBarHeightPx.toFloat()
+            val over = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && !forceBelowStatusBar
+            island.bandOffsetPx = if (over) h.toFloat() else 0f
+            bv.rowReservationActive = true
+            bv.reservedWidthPx = island.currentRowReservedWidthPx()
         }
     }
 
@@ -1067,16 +1081,19 @@ class IslandService : Service(), IslandView.Host {
             statusBarVisible = statusVisible,
             islandLayer = probe.islandLayer,
             statusBarLayer = probe.statusBarLayer,
-            hasMask = maskView != null,
+            hasMask = maskView != null && type == IslandWindowType.ACCESSIBILITY && !forceBelowStatusBar,
             islandSeenByAccessibility = probe.islandLayer != null,
             lastRemoveError = lastRemoveError,
         )
 
-        val maskAttached = maskView != null
-        val maskAbove = maskAboveStatusBar(probe.maskLayer, probe.statusBarLayer, maskAttached)
-        val singleRow = if (curDisplayMode == IslandDisplayMode.IPHONE)
-            "mode Île iPhone : pas de masque, fond transparent autour de la pilule (barre réelle visible à gauche et à droite)"
-        else singleIconRowVerdict(maskAbove, maskAttached)
+        // v1.3.0 : la bande opaque + la rangée redessinée sont portées par la fenêtre de l'île
+        // elle-même (plus de masque séparé). On lit donc la couche de l'île comme couche du masque.
+        val overBand = type == IslandWindowType.ACCESSIBILITY && !forceBelowStatusBar
+        val bandAttached = overBand && maskView != null
+        val bandLayer = probe.maskLayer ?: if (overBand) probe.islandLayer else null
+        val maskAbove = maskAboveStatusBar(bandLayer, probe.statusBarLayer, bandAttached)
+        val singleRow = if (overBand) singleIconRowVerdict(maskAbove, bandAttached)
+            else "repli sous la barre d'état : aucune bande au-dessus de la rangée réelle"
 
         displayProof = DisplayProof(
             windowType = verdict.typeLabel,
@@ -1101,7 +1118,7 @@ class IslandService : Service(), IslandView.Host {
             probeRaw = probe.raw,
             probeIslandSeen = probe.islandLayer != null,
             lastRemoveError = lastRemoveError,
-            maskLayer = probe.maskLayer,
+            maskLayer = bandLayer,
             maskAboveStatusBar = maskAbove,
             singleIconRow = singleRow,
             fullscreenDetected = fullscreenDetected,
@@ -1146,22 +1163,28 @@ class IslandService : Service(), IslandView.Host {
     override fun onIslandGeometry(windowW: Int, windowH: Int, blurRadiusPx: Int, expansion: Float) {
         val v = view ?: return
         val p = islandParams ?: return
-        // blurRadiusPx est ignoré : aucun flou d'arrière-plan système n'est posé (verre AGSL).
+        // v1.3.0 : la fenêtre est toujours plein largeur, posée à y = 0 au-dessus de la barre réelle
+        // (ou sous la barre en repli), et sa hauteur suit la forme. Jamais de y négatif.
+        val over = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && !forceBelowStatusBar
+        val wantY = if (over) 0 else statusBarHeightPx + dp(4f)
+        val wantW = if (windowW > 0) windowW else dp(140f)
         var changed = false
-        if (p.width != windowW) {
-            p.width = windowW
+        if (p.width != wantW) {
+            p.width = wantW
             changed = true
         }
         if (p.height != windowH) {
             p.height = windowH
             changed = true
         }
-        if (p.y != topY) {
-            p.y = topY
+        if (p.y != wantY || topY != wantY) {
+            p.y = wantY
+            topY = wantY
             changed = true
         }
         if (changed) updateWindowLogged(v, p, ISLAND_TITLE)
-        updateMaskBand()
+        // La bande réserve exactement la largeur de la forme courante (pilule, cercle, carte étirée).
+        maskView?.reservedWidthPx = v.currentRowReservedWidthPx()
         setOutsideActive(expansion > 0.05f)
     }
 
@@ -1169,7 +1192,7 @@ class IslandService : Service(), IslandView.Host {
         val v = view ?: return
         cancelAutoPop()
         val target = v.activityAt(index) ?: return
-        if (v.primaryActivity()?.id != target.id) v.swapActivities()
+        if (v.primaryActivity()?.id != target.id) v.selectPrimaryById(target.id)
         v.setState(IslandState.MEDIA, animate = true)
         v.refreshData()
         haptic(expand = true)
@@ -1239,11 +1262,11 @@ class IslandService : Service(), IslandView.Host {
         v.refreshData()
     }
 
-    override fun onSwitchActivity() {
+    override fun onSwitchActivity(direction: Int) {
         val v = view ?: return
         if (!v.hasSecondIsland()) return
         cancelAutoPop()
-        v.swapActivities()
+        v.swapActivities(direction)
         v.refreshData()
         haptic(expand = false)
     }
@@ -1316,11 +1339,20 @@ class IslandService : Service(), IslandView.Host {
         maskView?.let {
             it.snapshot = Repository.snapshot.value
             it.notifications = notifs
+            it.activities = visibleActs
         }
         val token = Repository.newNotificationToken
         if (token != lastNewNotifToken) {
             lastNewNotifToken = token
             if (curNotifsInIsland) maybeAutoPop(notifs)
+        }
+        // Une activité vient de démarrer (navigation, musique…) alors que l'île était masquée en
+        // plein écran : elle doit réapparaître immédiatement (jamais d'île absente pendant Maps).
+        if (autoHiddenFullscreen && visibleActivities().isNotEmpty()) {
+            autoHiddenFullscreen = false
+            fullscreenConsecutive = 0
+            if (shouldShow()) showOverlay()
+            updateDisplayProof()
         }
         scheduleFullscreenCheck(400L)
     }
@@ -1329,22 +1361,12 @@ class IslandService : Service(), IslandView.Host {
 
     /** Applique immédiatement les réglages modifiés dans l'écran Réglages (aperçu en direct). */
     private fun applyStyleChanged() {
-        val prevMode = curDisplayMode
         reloadPrefs()
         try {
             IslandNotificationsListener.onPrefsChanged()
         } catch (_: Throwable) {
         }
         val v = view
-        if (prevMode != curDisplayMode && v != null) {
-            // Le mode change la présence du masque : on recrée proprement les fenêtres.
-            hideOverlay()
-            updateMetrics()
-            if (Prefs.islandEnabled && shouldShow()) showOverlay()
-            updateDisplayProof()
-            Repository.runDiagnostics()
-            return
-        }
         if (v != null) {
             v.theme = curTheme
             v.displayMode = curDisplayMode
@@ -1400,15 +1422,27 @@ class IslandService : Service(), IslandView.Host {
      * aucun texte). Si l'option « Masquer en plein écran » est active, l'île et son masque sont
      * retirés puis remis dès que la barre d'état revient. Option déactivable dans Réglages.
      */
+    private var fullscreenConsecutive = 0
+
     private fun evaluateFullscreen() {
         val probe = try { IslandAccessibilityService.probeWindows() } catch (_: Throwable) { return }
-        val detected = probe.listAvailable && probe.fullscreenLikely
+        // v1.3.0 : jamais de masquage quand le tiroir de notifications est ouvert (faux positif v1.2),
+        // jamais quand une activité est en cours, et seulement après DEUX mesures consécutives.
+        val detected = probe.listAvailable && probe.fullscreenLikely && !probe.shadeOpen
         fullscreenDetected = detected
-        val hide = curAutoHideFullscreen && detected
+        if (detected) fullscreenConsecutive++ else fullscreenConsecutive = 0
+        val active = visibleActivities().isNotEmpty()
+        val hide = shouldAutoHideFullscreen(
+            preferenceEnabled = curAutoHideFullscreen,
+            fullscreenDetected = detected,
+            consecutiveDetections = fullscreenConsecutive,
+            activeActivities = if (active) 1 else 0,
+            shadeOpen = probe.shadeOpen,
+        )
         if (hide != autoHiddenFullscreen) {
             autoHiddenFullscreen = hide
             if (hide) {
-                OverlayLog.i("plein écran détecté : île masquée automatiquement")
+                OverlayLog.i("plein écran détecté (sans activité en cours) : île masquée automatiquement")
                 cancelAutoPop()
                 hideOverlay()
             } else if (shouldShow()) {
@@ -1417,9 +1451,10 @@ class IslandService : Service(), IslandView.Host {
             }
             updateDisplayProof()
             Repository.runDiagnostics()
-        } else if (view != null || maskView != null) {
-            // Rien à changer côté fenêtres ; la preuve garde juste le drapeau à jour.
+        } else {
             if (displayProof.fullscreenDetected != detected) updateDisplayProof()
+            // Deuxième mesure 350 ms plus tard pour confirmer le plein écran (anti-clignotement).
+            if (detected && fullscreenConsecutive == 1) scheduleFullscreenCheck(350L)
         }
     }
 
@@ -1471,7 +1506,8 @@ class IslandService : Service(), IslandView.Host {
     private fun nextTickDelay(): Long {
         val now = System.currentTimeMillis()
         val toMinute = 60_000L - (now % 60_000L) + 25L
-        val busy = (view?.isExpandedTarget == true) || Repository.media.value.playing || Repository.activities.value.isNotEmpty()
+        val busy = (view?.isExpandedTarget == true) || Repository.media.value.playing ||
+            Repository.activities.value.isNotEmpty() || curDisplayMode == IslandDisplayMode.BLACK_BAR
         return if (busy) minOf(1000L, toMinute) else toMinute
     }
 

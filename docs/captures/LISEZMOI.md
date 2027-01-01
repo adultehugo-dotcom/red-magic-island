@@ -1,5 +1,26 @@
 # Captures d'écran — comment elles sont produites
 
+## v1.3.0 (dossier `v1.3.0/`) — 36 images
+
+Rendus JVM du vrai `IslandView` (Robolectric NATIVE, Skia) à la taille réelle du RedMagic 11 Pro :
+**1216 × 760 px, 520 dpi, barre 107 px**. Chaque scène superpose : un fond d'appli **clair** ou **noir**,
+une **fausse rangée système réelle** (19:12 144Hz 48) dessinée derrière, les icônes d'applis de l'accueil
+sous l'île, puis la **bande noire opaque + rangée redessinée** et l'île dessinées par `IslandView`.
+La fausse rangée réelle disparaît entièrement sous la bande (preuve pixel : aucun pixel du fond dans
+la bande, rangée redessinée sans intersection avec la forme à toutes les étapes e = 0…1,03).
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+| Série | Fichiers | Contenu |
+|---|---|---|
+| 3 thèmes × 2 fonds × 3 états = 18 | `v13-{noir-apple\|verre\|neon}-{clair\|noir}-{pilule\|carte\|deux}.jpg` | Noir Apple, Verre, Néon · fond clair / fond noir · pilule musique, carte musique, deux activités |
+| Activités (Noir Apple, fond clair) | `v13-activites-{navigation-pilule,navigation-carte,minuteur-pilule,minuteur-carte,appel-carte,enregistrement-pilule,enregistrement-carte,partage-carte,note-carte}.jpg` | Navigation compacte « 210 m » + carte 104 dp, minuteur, appel, enregistrement, partage, note |
+| Cas clés | `v13-cas-titre-long-carte.jpg`, `v13-cas-notification.jpg`, `v13-cas-barre-noire-pilule.jpg`, `v13-cas-barre-noire-carte.jpg`, `v13-cas-sans-pochette-pilule.jpg` | Ellipse propre, alerte, mode Barre noire, repli sans pochette (glyphe net) |
+| Animations | `animation-ouverture-carte-musique.jpg`, `animation-repli-carte-musique.jpg` | 12 images (e = 0 → 1 par pas de 0,08) : morphing continu, fondu croisé, rangée jamais recouverte |
+| Avant / après | `avant-apres-pilule-musique.jpg`, `avant-apres-carte-musique.jpg` | v1.2.0 (à gauche) / v1.3.0 (à droite) sur le même état |
+
 ## v1.2.0 (dossier `v1.2.0/`)
 
 Les images de `v1.2.0/` sont des **rendus JVM** du vrai code (`IslandView`, `StatusBarMaskView`,

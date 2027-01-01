@@ -60,6 +60,8 @@ data class LiveActivity(
     val contentIntent: PendingIntent? = null,
     val actions: List<ActivityAction> = emptyList(),
     val startWallMs: Long = 0L,
+    /** Clé de la notification source (StatusBarNotification.key) pour la mise en sourdine ; vide pour un média. */
+    val sourceKey: String = "",
 ) {
     fun mediaProgress(nowElapsed: Long = SystemClock.elapsedRealtime()): Float {
         if (durationMs <= 0L) return 0f
@@ -180,4 +182,70 @@ object ActivityClassifier {
 
     fun order(list: List<LiveActivity>): List<LiveActivity> =
         list.sortedWith(compareBy<LiveActivity> { priority(it.kind) }.thenByDescending { it.startWallMs })
+
+    /**
+     * Une notification permanente ne devient une activité que si elle porte une information vivante :
+     * chrono, minuteur, progression, appel, navigation, enregistrement, partage, alarme, sport…
+     * Une notification permanente « publicitaire » (ex. playlist recommandée d'une appli de musique)
+     * n'est PAS une activité : elle ne doit jamais remplacer l'activité média dans la pilule.
+     */
+    fun isLiveOngoing(
+        category: String?,
+        kind: ActivityKind,
+        hasChronometer: Boolean,
+        hasProgress: Boolean,
+    ): Boolean {
+        if (hasChronometer || hasProgress) return true
+        val cat = category.orEmpty()
+        if (cat == CAT_CALL || cat == CAT_NAVIGATION || cat == CAT_STOPWATCH || cat == CAT_ALARM ||
+            cat == CAT_PROGRESS || cat == CAT_WORKOUT
+        ) return true
+        return kind != ActivityKind.GENERIC
+    }
+}
+
+/**
+ * Distance ou durée extraite d'une notification de navigation (ex. « 210 m », « 1,2 km », « 12 min »).
+ * Renvoie une chaîne vide si rien de fiable n'est trouvé : l'île n'invente jamais « GPS ».
+ */
+fun extractNavCompact(vararg parts: String): String {
+    val blob = parts.filter { it.isNotBlank() }.joinToString(" ")
+    if (blob.isBlank()) return ""
+    Regex("(\\d+(?:[.,]\\d+)?)\\s*(km|m)\\b", RegexOption.IGNORE_CASE).find(blob)?.let { m ->
+        return m.groupValues[1] + " " + m.groupValues[2].lowercase()
+    }
+    Regex("(\\d+)\\s*(min|mn)\\b", RegexOption.IGNORE_CASE).find(blob)?.let { m ->
+        return m.groupValues[1] + " min"
+    }
+    Regex("\\b(\\d+)\\s*min(?:ute)?s?\\b", RegexOption.IGNORE_CASE).find(blob)?.let { m ->
+        return m.groupValues[1] + " min"
+    }
+    return ""
+}
+
+/**
+ * Fusion pure des activités (testable JUnit) :
+ * - un média (session) est affiché une seule fois ;
+ * - aucune activité de notification de la même appli que le média (Spotify ne doit jamais
+ *   apparaître deux fois : session + notification permanente) ;
+ * - une seule activité par appli et par type (Maps ne doit pas produire deux cartes GPS) ;
+ * - les applis bloquées dans Réglages sont ignorées.
+ */
+object ActivityMerge {
+    fun merge(media: LiveActivity?, notifs: List<LiveActivity>, blocked: Set<String> = emptySet()): List<LiveActivity> {
+        val out = ArrayList<LiveActivity>()
+        val mediaPkgs = HashSet<String>()
+        if (media != null && (media.packageName.isBlank() || media.packageName !in blocked)) {
+            out.add(media)
+            if (media.packageName.isNotBlank()) mediaPkgs.add(media.packageName)
+        }
+        val seen = HashSet<String>()
+        for (a in notifs) {
+            if (a.packageName.isNotBlank() && (a.packageName in blocked || a.packageName in mediaPkgs)) continue
+            val key = if (a.packageName.isNotBlank()) "${a.packageName}|${a.kind}" else a.id
+            if (!seen.add(key)) continue
+            out.add(a)
+        }
+        return ActivityClassifier.order(out)
+    }
 }

@@ -79,6 +79,15 @@ sealed class ModuleState<out T> {
     data class Ko(val error: String) : ModuleState<Nothing>()
 }
 
+/** Niveau d'affichage d'une ligne de diagnostic (v1.3.0 : plus de KO rouge pour un mode non utilisé). */
+enum class DiagStatus(val label: String) {
+    OK("OK"),
+    FAIL("KO"),
+    INFO("Info"),
+    NOT_USED("Non utilisé"),
+    UNVERIFIED("Non vérifiable"),
+}
+
 /** Ligne du diagnostic. */
 data class ModuleDiag(
     val id: String,
@@ -87,6 +96,7 @@ data class ModuleDiag(
     val value: String,
     val critical: Boolean,
     val checkedAt: Long = System.currentTimeMillis(),
+    val status: DiagStatus = if (ok) DiagStatus.OK else if (critical) DiagStatus.FAIL else DiagStatus.INFO,
 )
 
 /** Preuve réelle d'affichage de l'île (pas seulement « wm.addView n'a pas planté »). */
@@ -145,12 +155,12 @@ data class DisplayProof(
         "Dernière erreur addView" to (lastError ?: "aucune"),
         "Fenêtre d'île vue (accessibilité)" to if (probeIslandSeen) "OUI (couche ${islandLayer ?: "?"})" else "non",
         "Dernier échec de retrait" to (lastRemoveError ?: "aucun"),
-        "Masque barre d'état (couche)" to when {
+        "Bande d'état + île (couche)" to when {
             maskLayer != null && statusBarLayer != null ->
                 "couche $maskLayer ${if (maskLayer > statusBarLayer) ">" else "≤"} barre $statusBarLayer" +
                     (if (maskLayer > statusBarLayer) " (au-dessus)" else " (ÉCHEC : sous la barre)")
-            maskLayer != null -> "couche $maskLayer (barre d'état non listée : non vérifié)"
-            else -> "non listé par l'accessibilité"
+            maskLayer != null -> "couche $maskLayer (barre d'état non listée : non vérifiable ici)"
+            else -> "non listé par l'accessibilité : non vérifiable ici"
         },
         "Une seule rangée d'icônes" to singleIconRow,
         "Plein écran détecté" to if (fullscreenDetected) "oui (île masquée automatiquement si l'option est active)" else "non",

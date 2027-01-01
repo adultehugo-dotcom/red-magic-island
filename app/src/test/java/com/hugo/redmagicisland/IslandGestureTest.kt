@@ -39,7 +39,7 @@ class IslandGestureTest {
         override fun onOpenActivity(index: Int) { events.add("openActivity:$index") }
         override fun onActivityAction(activityIndex: Int, actionIndex: Int) { events.add("action:$activityIndex:$actionIndex") }
         override fun onMediaCommand(cmd: MediaCommand, seekFraction: Float?) { events.add("media:$cmd") }
-        override fun onSwitchActivity() { events.add("switch") }
+        override fun onSwitchActivity(direction: Int) { events.add("switch") }
         override fun onHideActivity(index: Int) { events.add("hide:$index") }
         override fun onOpenNotification(key: String) { events.add("openNotif:$key") }
         override fun onNotificationAction(key: String, actionIndex: Int) { events.add("notifAction:$key:$actionIndex") }

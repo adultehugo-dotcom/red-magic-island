@@ -28,6 +28,8 @@ data class WindowProbe(
      * n'est visible ET une fenêtre d'application occupe tout l'écran. Sert au masquage automatique.
      */
     val fullscreenLikely: Boolean = false,
+    /** true = le tiroir de notifications (ou un panneau système plein écran) est ouvert. */
+    val shadeOpen: Boolean = false,
     val source: String,
     val raw: String = "",
 )
@@ -184,6 +186,7 @@ class IslandAccessibilityService : AccessibilityService() {
             var islandLayer: Int? = null
             var maskLayer: Int? = null
             var fullAppWindow = false
+            var shadeOpen = false
             val raw = StringBuilder()
             for (w in wins) {
                 val r = Rect()
@@ -213,6 +216,10 @@ class IslandAccessibilityService : AccessibilityService() {
                 ) {
                     islandLayer = layer
                 }
+                // Le tiroir de notifications est une fenêtre TYPE_SYSTEM qui occupe la moitié ou plus de l'écran.
+                if (!ours && w.type == AccessibilityWindowInfo.TYPE_SYSTEM && r.height() >= screenH / 2) {
+                    shadeOpen = true
+                }
                 // FRAGILE-OS: détection du plein écran par les bornes des fenêtres (aucune lecture de contenu).
                 if (!ours && w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
                     r.top <= 2 && r.width() >= screenW * 92 / 100 && r.height() >= screenH * 92 / 100
@@ -226,7 +233,8 @@ class IslandAccessibilityService : AccessibilityService() {
                 statusBarLayer = statusLayer,
                 islandLayer = islandLayer,
                 maskLayer = maskLayer,
-                fullscreenLikely = !statusVisible && fullAppWindow,
+                fullscreenLikely = !statusVisible && fullAppWindow && !shadeOpen,
+                shadeOpen = shadeOpen,
                 source = "fenêtres d'accessibilité (${wins.size})",
                 raw = raw.toString(),
             )

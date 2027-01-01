@@ -5,6 +5,20 @@ Application Android native en Kotlin (overlay système + Compose pour les régla
 
 [![Release](https://img.shields.io/github/v/release/adultehugo-dotcom/red-magic-island)](https://github.com/adultehugo-dotcom/red-magic-island/releases/latest)
 
+## Nouveauté v1.3.0 — corrections de la vidéo test (bande + rangée redessinée, zéro doublon, animations Apple)
+
+Version **1.3.0 (versionCode 7)**, même package `com.hugo.redmagicisland`, même keystore et même signature (`f497bdae…a36402`) : l'APK s'installe par-dessus la v1.2.0 sans perdre les réglages. Détail complet et preuves : [`docs/release-v1.3.0.md`](docs/release-v1.3.0.md) (77 tests JUnit, 36 captures).
+
+- **Barre du haut** : Android ne permet pas de décaler les icônes système d'une autre appli. Une fenêtre **bande** noire opaque pleine largeur et **non tactile** (tiroir de notifications toujours accessible) masque la vraie rangée et **redessine la rangée complète avec les vraies données** de part et d'autre de l'île : heure, 144Hz, icônes réelles des notifications (+N) à gauche ; vitesse, Bluetooth, Wi-Fi, signal, batterie avec % à droite. L'île est au centre, l'espace est réservé dynamiquement (pilule, cercle, carte étirée) ; la carte s'ouvre **sous** la rangée. Les deux modes d'affichage utilisent la même bande + rangée.
+- **Fenêtre jamais hors écran** : île posée à **y = 0** (plus de y = −26), à la taille exacte de la forme (+ 8 dp) ; pilule centrée dans la bande, carte sous la rangée (104 px sur RedMagic).
+- **Zéro doublon** : les notifications sources (MediaStyle Spotify, navigation Maps) sont **mises en sourdine** (`snoozeNotification`, Android interdit d'annuler une notification permanente) tant que l'activité vit, avec renouvellement ; option « Masquer les notifications d'activité en double » (activée par défaut). La sourdine expire ≤ 3 min après la fin de l'activité (aucune API publique d'annulation). Une notification permanente générique (pub, playlist) n'est plus une activité.
+- **Pilule repliée** : pochette + onde pour la musique, glyphe propre sinon ; navigation = flèche + distance (« 210 m », jamais « GPS ») ; ellipse propre sur les titres longs.
+- **Plus de ronds gris** : pochette uniquement depuis `ALBUM_ART`/`ART` validé (≥ 64 px), plus de `DISPLAY_ICON` ; repli = glyphe net ou pastille sombre avec lettre blanche.
+- **Plein écran** : jamais de masquage pendant une activité (navigation, musique…), jamais quand le tiroir est ouvert, seulement après 2 mesures consécutives ; réapparition immédiate si une activité démarre.
+- **Diagnostic refait** : une ligne par module (libellé à gauche, badge d'état à droite, explication dessous) ; statuts « Non utilisé » / « Non vérifiable » au lieu de KO rouges pour les modes non utilisés.
+- **Animations Apple** : un seul ressort (170 / 0,78 → ~2 % de dépassement, ~0,42–0,5 s), morphing continu, fondu croisé du contenu, échange d'activités par glissement, cercle à ressort, repli identique par glissement haut ou tap extérieur, onde ~60 i/s seulement si nécessaire.
+- **Captures** : 36 images dans `docs/captures/v1.3.0/` (3 thèmes × fond clair/noir × pilule/carte/deux, cas clés, planches d'animation, avant/après).
+
 ## Nouveauté v1.2.0 — Île iPhone (transparence autour), Live Activities, gestes
 
 Version **1.2.0 (versionCode 6)**, même package `com.hugo.redmagicisland`, même keystore et même signature (`f497bdae…a36402`) : l'APK s'installe par-dessus la v1.1.0 sans perdre les réglages (thème, taille, liseré, haptique, plein écran). D'après la vidéo *Dynamic Island: How To Make It (Really) Useful In 2026* (Nikias Molina) et les règles Apple des Live Activities.
@@ -141,6 +155,22 @@ Version **1.1.0 (versionCode 5)**, même package `com.hugo.redmagicisland`, mêm
 - Notification persistante discrète : **Masquer / Afficher** et **Arrêter**.
 - Écran **Réglages** Compose : autorisations, mode démo, **Apparence et disposition** (thème, arrangement, taille, liseré, haptique, plein écran) avec aperçu en direct ; onglet **Diagnostic** (modules, Preuve d'affichage, lignes masque/rangée unique) ; onglet **Aide**.
 - **Auto-diagnostic** au démarrage, à chaque allumage d'écran et une fois par heure. Jamais de crash (modules isolés + `// FRAGILE-OS:`).
+
+## Captures d'écran v1.3.0
+
+Toutes les captures **v1.3.0** (36 images) sont attachées à la release [`v1.3.0`](https://github.com/adultehugo-dotcom/red-magic-island/releases/tag/v1.3.0) (liste et méthode : [`docs/captures/LISEZMOI.md`](docs/captures/LISEZMOI.md)). Rendus JVM du vrai `IslandView` (1216 × 760 px, 520 dpi) : la fausse rangée système réelle est dessinée derrière et disparaît sous la bande noire opaque ; la rangée redessinée et l'île sont dessinées par-dessus.
+
+| Fond clair : pilule | Carte musique | Deux activités | Navigation (pilule) | Navigation (carte) |
+|---|---|---|---|---|
+| ![Pilule](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-noir-apple-clair-pilule.jpg) | ![Carte](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-noir-apple-clair-carte.jpg) | ![Deux](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-noir-apple-clair-deux.jpg) | ![Nav pilule](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-activites-navigation-pilule.jpg) | ![Nav carte](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-activites-navigation-carte.jpg) |
+
+| Verre (fond noir) : deux activités | Néon (fond noir) : carte | Fond noir : carte | Titre long (ellipse) |
+|---|---|---|---|
+| ![Verre](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-verre-noir-deux.jpg) | ![Néon](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-neon-noir-carte.jpg) | ![Fond noir](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-noir-apple-noir-carte.jpg) | ![Titre long](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/v13-cas-titre-long-carte.jpg) |
+
+| Planche d'ouverture (12 images) | Avant v1.2.0 / après v1.3.0 |
+|---|---|
+| ![Animation](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/animation-ouverture-carte-musique.jpg) | ![Avant/après](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.3.0/avant-apres-carte-musique.jpg) |
 
 ## Captures d'écran v1.2.0
 
@@ -289,7 +319,7 @@ adb shell appops set com.hugo.redmagicisland SYSTEM_ALERT_WINDOW allow
 # ou, sans wrapper : gradle assembleRelease testDebugUnitTest lintDebug
 ```
 
-Le workflow `.github/workflows/release.yml` (GitHub Actions, Gradle 8.14.3 + JDK 17) lance les tests, le lint, reconstruit l'APK signé et l'attache à la release sur un tag `v*`. Le workflow `attach-assets.yml` relance tests + lint, reconstruit l'APK signé et l'attache à la release `v1.2.0` avec les captures `docs/captures/v1.2.0/*.jpg` (notes dans `docs/release-v1.2.0.md`, référence Apple dans `docs/reference-apple.md`).
+Le workflow `.github/workflows/release.yml` (GitHub Actions, Gradle 8.14.3 + JDK 17) lance les tests, le lint, reconstruit l'APK signé et l'attache à la release sur un tag `v*`. Le workflow `attach-assets.yml` relance tests + lint, reconstruit l'APK signé et l'attache à la release `v1.3.0` avec les captures `docs/captures/v1.3.0/*.jpg` (notes dans `docs/release-v1.3.0.md`, référence Apple dans `docs/reference-apple.md`).
 
 ### Signature
 
@@ -305,7 +335,7 @@ Vérification : `apksigner verify --print-certs app-release.apk`.
 
 ```
 app/src/main/java/com/hugo/redmagicisland/
-  core/      Models (DisplayProof, ActiveNotification), Activities (LiveActivity, ActivityClassifier), Prefs, DemoData (scénarios d'activités), Style (thèmes/modes/tailles), LayoutPolicy, DisplayPolicy
+  core/      Models (DisplayProof, ActiveNotification, DiagStatus), Activities (LiveActivity, ActivityClassifier, ActivityMerge), IslandSpring, Prefs, DemoData (scénarios d'activités), Style (thèmes/modes/tailles), LayoutPolicy, DisplayPolicy
   data/      Modules (sources isolées, dont MaskModule), Repository (agrégat + notifications + auto-diagnostic), AlertPolicy
   service/   IslandService (overlay, masque, preuve, haptique, plein écran, auto-pop), IslandAccessibilityService, IslandNotificationsListener, BootReceiver
   overlay/   IslandView (thèmes, arrangements, deux îles, gestes, ressort), IslandStyle (specs + rangée d'icônes), GlassShader (AGSL Verre), StatusBarMaskView (masque opaque + bande)

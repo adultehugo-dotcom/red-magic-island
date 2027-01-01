@@ -11,6 +11,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,12 +22,13 @@ import com.hugo.redmagicisland.core.ActiveNotification
 import com.hugo.redmagicisland.core.ActivityAction
 import com.hugo.redmagicisland.core.ActivityClassifier
 import com.hugo.redmagicisland.core.ActivityKind
+import com.hugo.redmagicisland.core.ActivityMerge
 import com.hugo.redmagicisland.core.LiveActivity
 import com.hugo.redmagicisland.core.MediaState
 import com.hugo.redmagicisland.core.NotifAction
 import com.hugo.redmagicisland.core.NotifGlyph
 import com.hugo.redmagicisland.core.Prefs
-import com.hugo.redmagicisland.core.formatEta
+import com.hugo.redmagicisland.core.extractNavCompact
 import com.hugo.redmagicisland.data.MediaCommand
 import com.hugo.redmagicisland.data.Repository
 
@@ -60,6 +62,16 @@ class IslandNotificationsListener : NotificationListenerService() {
     private var mediaSourceStatus: String = "Médias : en attente"
     private var lastNotifRefreshAt: Long = 0L
 
+    // v1.3.0 : sourdine des notifications sources (doublons).
+    private var lastOngoingKeys: Set<String> = emptySet()
+    private var lastMediaStyleKeys: Set<String> = emptySet()
+    private var lastKeysByPackage: Map<String, List<String>> = emptyMap()
+    private val snoozedActs = LinkedHashMap<String, LiveActivity>()
+    private val snoozedKeys = LinkedHashSet<String>()
+    private val mediaSnoozedKeys = LinkedHashSet<String>()
+    private var snoozeRefused = 0
+    private var renewScheduled = false
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -90,6 +102,10 @@ class IslandNotificationsListener : NotificationListenerService() {
         }
         mediaActivity = null
         lastNotifActivities = emptyList()
+        try {
+            unsnoozeAll()
+        } catch (_: Throwable) {
+        }
         notifSourceStatus = "Notifications permanentes : KO — accès aux notifications déconnecté"
         mediaSourceStatus = "Médias : KO — accès aux notifications déconnecté"
         Repository.updateMedia(MediaState())
@@ -122,6 +138,8 @@ class IslandNotificationsListener : NotificationListenerService() {
         val outGlyphs = ArrayList<NotifGlyph>()
         val full = ArrayList<ActiveNotification>()
         val ongoingActs = ArrayList<LiveActivity>()
+        val mediaStyleKeys = HashSet<String>()
+        val keysByPackage = HashMap<String, MutableList<String>>()
         var total = 0
         val nowElapsed = SystemClock.elapsedRealtime()
         val nowWall = System.currentTimeMillis()
@@ -140,6 +158,7 @@ class IslandNotificationsListener : NotificationListenerService() {
                 val text = (big.ifBlank { safeCharSequence(extras, Notification.EXTRA_TEXT) })
                     .ifBlank { safeCharSequence(extras, Notification.EXTRA_SUMMARY_TEXT) }
                 val appLabel = appLabel(pkg)
+                keysByPackage.getOrPut(pkg) { ArrayList() }.add(sbn.key)
                 val ongoing = (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)) != 0
                 if (ongoing) {
                     if (isSystemNoise(pkg)) continue
@@ -149,7 +168,8 @@ class IslandNotificationsListener : NotificationListenerService() {
                     } catch (_: Throwable) {
                         cat == Notification.CATEGORY_TRANSPORT
                     }
-                    // Un lecteur média est déjà représenté par sa session : pas de doublon permanent.
+                    if (isMediaStyle) mediaStyleKeys.add(sbn.key)
+                    // Un lecteur média est déjà représenté par sa session : jamais une activité en double.
                     if (isMediaStyle && (pkg == activePackage || Repository.media.value.packageName == pkg)) continue
                     val act = buildNotificationActivity(sbn, n, appLabel, title, text, nowElapsed, nowWall)
                     if (act != null) ongoingActs.add(act)
@@ -192,6 +212,9 @@ class IslandNotificationsListener : NotificationListenerService() {
         }
         lastNotifRefreshAt = nowElapsed
         lastNotifActivities = ongoingActs
+        lastOngoingKeys = ongoingActs.mapNotNull { it.sourceKey.takeIf { k -> k.isNotBlank() } }.toHashSet()
+        lastMediaStyleKeys = mediaStyleKeys
+        lastKeysByPackage = keysByPackage
         val overflow = (total - MAX_GLYPHS).coerceAtLeast(0)
         val newKeys = full.map { it.key }.toHashSet()
         val isNew = notifInitialized && full.any { it.key !in prevNotificationKeys }
@@ -231,6 +254,9 @@ class IslandNotificationsListener : NotificationListenerService() {
         val progVal = try { extras?.getInt(Notification.EXTRA_PROGRESS, 0) ?: 0 } catch (_: Throwable) { 0 }
         val hasProgress = progMax > 0 && progVal in 0..progMax
         val kind = ActivityClassifier.kindFor(cat, pkg, appLabel, title, text, hasChrono, hasProgress)
+        // v1.3.0 : une notification permanente sans information vivante (publicité, playlist
+        // recommandée, message générique…) n'est PAS une activité et ne remplace jamais le média.
+        if (!ActivityClassifier.isLiveOngoing(cat, kind, hasChrono, hasProgress)) return null
         val icon = loadSmallIcon(sbn, n)
         val whenMs = if (n.`when` > 0L) n.`when` else nowWall
         val deltaWall = (whenMs - nowWall).coerceIn(-6 * 3_600_000L, 24 * 3_600_000L)
@@ -243,9 +269,9 @@ class IslandNotificationsListener : NotificationListenerService() {
         }
         val contentIntent = n.contentIntent ?: launchPendingIntent(pkg)
         val compact = when (kind) {
-            ActivityKind.NAVIGATION -> extractEta(text.ifBlank { title })
+            ActivityKind.NAVIGATION -> extractNavCompact(title, text)
             ActivityKind.HOTSPOT -> Regex("(\\d+)\\s*(appareil|device)", RegexOption.IGNORE_CASE).find("$text $title")?.groupValues?.getOrNull(1).orEmpty()
-            ActivityKind.GENERIC -> extractScore("$title $text") ?: title.take(12)
+            ActivityKind.GENERIC -> extractScore("$title $text") ?: ""
             ActivityKind.MUSIC -> ""
             else -> ""
         }
@@ -270,13 +296,8 @@ class IslandNotificationsListener : NotificationListenerService() {
             contentIntent = contentIntent,
             actions = actions,
             startWallMs = sbn.postTime,
+            sourceKey = sbn.key,
         )
-    }
-
-    private fun extractEta(text: String): String {
-        val m = Regex("(\\d+)\\s*(min|mn|h|km|m\\b)", RegexOption.IGNORE_CASE).find(text) ?: return ""
-        val v = m.value.trim()
-        return if (v.contains("km", true)) v else v
     }
 
     private fun extractScore(text: String): String? =
@@ -431,26 +452,152 @@ class IslandNotificationsListener : NotificationListenerService() {
     }
 
     private fun rebuildActivities() {
-        val list = ArrayList<LiveActivity>()
-        mediaActivity?.let { list.add(it) }
-        list.addAll(lastNotifActivities)
+        val hideDup = try { Prefs.hideDuplicateNotifications } catch (_: Throwable) { true }
+        if (!hideDup) {
+            // Option désactivée : les notifications des applis restent visibles.
+            unsnoozeAll()
+        } else {
+            val activeKeys = lastOngoingKeys
+            // 1) valider le cache : Android 11+ donne la liste réelle des notifications en sourdine.
+            if (Build.VERSION.SDK_INT >= 30) {
+                val still: Set<String>? = try {
+                    snoozedNotifications?.map { it.key }?.toHashSet()
+                } catch (_: Throwable) {
+                    null
+                }
+                if (still != null) {
+                    val it = snoozedActs.entries.iterator()
+                    while (it.hasNext()) {
+                        val k = it.next().key
+                        if (k !in still && k !in activeKeys) it.remove()
+                    }
+                }
+            }
+            // 2) activités de notification : la notification source est mise en sourdine tant que
+            //    l'activité vit (une même activité n'apparaît jamais deux fois).
+            for (a in lastNotifActivities) {
+                val k = a.sourceKey
+                if (k.isBlank()) continue
+                if (k in activeKeys) {
+                    // Encore visible (venait d'apparaître ou fin de sourdine) : on (re)met en sourdine.
+                    if (snoozeSafe(k)) {
+                        snoozedKeys.add(k)
+                        snoozedActs[k] = a
+                    } else {
+                        snoozeRefused++
+                    }
+                } else if (k in snoozedKeys) {
+                    snoozedActs[k] = a
+                }
+            }
+            // 3) médias : sourdre les notifications du lecteur (MediaStyle et même appli).
+            if (mediaActivity != null) {
+                val mediaKeys = HashSet<String>()
+                val media = mediaActivity
+                mediaKeys.addAll(lastMediaStyleKeys)
+                val pkg = media?.packageName.orEmpty()
+                if (pkg.isNotBlank()) mediaKeys.addAll(lastKeysByPackage[pkg].orEmpty())
+                for (k in mediaKeys) {
+                    if (k in snoozedKeys) {
+                        mediaSnoozedKeys.add(k)
+                        continue
+                    }
+                    if (snoozeSafe(k)) {
+                        snoozedKeys.add(k)
+                        mediaSnoozedKeys.add(k)
+                    } else {
+                        snoozeRefused++
+                    }
+                }
+            } else if (mediaSnoozedKeys.isNotEmpty()) {
+                // Plus de média : on rend leurs notifications aux applis.
+                val it = mediaSnoozedKeys.iterator()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    snoozedKeys.remove(k)
+                    it.remove()
+                }
+                // Plus rien en sourdine : on arrête le renouvellement périodique.
+                if (snoozedKeys.isEmpty()) unsnoozeAll()
+            }
+        }
+        // Fusion sans doublon : média + activités de notification (actives ou gardées en cache
+        // pendant que leur notification est en sourdine).
+        val notifs = ArrayList<LiveActivity>()
+        notifs.addAll(lastNotifActivities)
+        for ((k, a) in snoozedActs) {
+            if (k !in lastOngoingKeys) notifs.add(a)
+        }
         val blocked = try { Prefs.blockedActivityApps } catch (_: Throwable) { emptySet() }
-        val allowed = list.filter { it.packageName.isBlank() || it.packageName !in blocked }
-        val status = "$mediaSourceStatus · $notifSourceStatus"
+        val allowed = ActivityMerge.merge(mediaActivity, notifs, blocked)
+        val dupInfo = if (!hideDup) "doublons : option désactivée"
+        else "doublons masqués : ${snoozedKeys.size} sourdine(s)" + (if (snoozeRefused > 0) ", ${snoozeRefused} refus" else "")
+        val status = "$mediaSourceStatus · $notifSourceStatus · $dupInfo"
         Repository.updateActivities(allowed, status)
+        if (hideDup && snoozedKeys.isNotEmpty()) scheduleSnoozeRenew()
+    }
+
+    /**
+     * Android interdit d'annuler une notification permanente (MediaStyle, navigation) : la seule
+     * API propre est la sourdine (snoozeNotification, API 26+). Elle dure [SNOOZE_MS] ; tant que
+     * l'activité vit, [snoozeRenew] la prolonge. Quand l'activité s'arrête, la notification revient
+     * d'elle-même à la fin de la sourdine (≤ 3 min) : aucune API publique ne l'annule avant.
+     */
+    private val snoozeRenew = object : Runnable {
+        override fun run() {
+            renewScheduled = false
+            if (snoozedKeys.isEmpty()) return
+            val hide = try { Prefs.hideDuplicateNotifications } catch (_: Throwable) { true }
+            if (!hide) {
+                unsnoozeAll()
+                return
+            }
+            for (k in snoozedKeys.toList()) {
+                if (!snoozeSafe(k)) snoozeRefused++
+            }
+            scheduleSnoozeRenew()
+        }
+    }
+
+    private fun scheduleSnoozeRenew() {
+        if (renewScheduled || snoozedKeys.isEmpty()) return
+        renewScheduled = true
+        main.postDelayed(snoozeRenew, SNOOZE_RENEW_MS)
+    }
+
+    private fun snoozeSafe(key: String): Boolean {
+        if (key.isBlank() || Build.VERSION.SDK_INT < 26) return false
+        return try {
+            snoozeNotification(key, SNOOZE_MS)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** Efface le suivi des sourdines (option désactivée, service coupé) : les notifications reviennent à l'expiration. */
+    private fun unsnoozeAll() {
+        main.removeCallbacks(snoozeRenew)
+        renewScheduled = false
+        if (snoozedKeys.isEmpty() && mediaSnoozedKeys.isEmpty() && snoozedActs.isEmpty()) return
+        snoozedKeys.clear()
+        mediaSnoozedKeys.clear()
+        snoozedActs.clear()
     }
 
     private fun loadArt(c: MediaController, meta: MediaMetadata?, title: String, artist: String): Bitmap? {
         if (meta == null) return null
         val artKey = "${c.packageName}:$title:$artist"
         if (artCacheKey == artKey) return artCache
-        val bmp = try {
+        val raw = try {
+            // v1.3.0 : ALBUM_ART / ART seulement. DISPLAY_ICON (petite icône ronde
+            // monochrome de la notification) produisait l'anneau gris vide de la v1.2.0.
             meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
         } catch (_: Throwable) {
             null
         }
+        val bmp = raw?.takeIf { !it.isRecycled && it.width >= 64 && it.height >= 64 }
         artCacheKey = artKey
         artCache = bmp
         return bmp
@@ -459,6 +606,8 @@ class IslandNotificationsListener : NotificationListenerService() {
     companion object {
         const val MAX_GLYPHS = 3
         const val MAX_ACTIVE = 5
+        const val SNOOZE_MS = 180_000L
+        const val SNOOZE_RENEW_MS = 110_000L
 
         @Volatile private var notifInitialized = false
         @Volatile private var prevNotificationKeys: Set<String> = emptySet()

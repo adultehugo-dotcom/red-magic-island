@@ -7,6 +7,7 @@ import com.hugo.redmagicisland.core.ActiveNotification
 import com.hugo.redmagicisland.core.ActivityClassifier
 import com.hugo.redmagicisland.core.DemoData
 import com.hugo.redmagicisland.core.LiveActivity
+import com.hugo.redmagicisland.core.diagStatusFor
 import com.hugo.redmagicisland.core.MediaState
 import com.hugo.redmagicisland.core.ModuleDiag
 import com.hugo.redmagicisland.core.ModuleState
@@ -209,10 +210,12 @@ object Repository {
         val allowAlerts = Prefs.islandEnabled && !demo
         val out = ArrayList<ModuleDiag>(ALL_MODULES.size)
         val outcomes = ArrayList<ModuleOutcome>(ALL_MODULES.size)
+        val displayMode = Prefs.displayMode
         for (m in ALL_MODULES) {
             val demoValue = m.demoDisplay
             if (demo && demoValue != null) {
-                out.add(ModuleDiag(m.id, m.label, true, demoValue, m.critical))
+                val (status, shown) = diagStatusFor(m.id, true, m.critical, demoValue, displayMode)
+                out.add(ModuleDiag(m.id, m.label, status == com.hugo.redmagicisland.core.DiagStatus.OK, shown, m.critical, status = status))
                 outcomes.add(ModuleOutcome(m.id, m.label, m.critical, true, demoValue))
                 continue
             }
@@ -223,7 +226,8 @@ object Repository {
                 is ModuleState.Ko -> st.error
             }
             if (ok && m.critical && m.id !in NEVER_ALERT_IDS) Prefs.markEverOk(m.id)
-            out.add(ModuleDiag(m.id, m.label, ok, text, m.critical))
+            val (status, shown) = diagStatusFor(m.id, ok, m.critical, text, displayMode)
+            out.add(ModuleDiag(m.id, m.label, ok, shown, m.critical, status = status))
             outcomes.add(ModuleOutcome(m.id, m.label, m.critical, ok, text))
         }
         val brokenNow = computeBroken(outcomes, { id -> Prefs.wasEverOk(id) }, allowAlerts)

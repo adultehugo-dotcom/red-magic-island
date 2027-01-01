@@ -22,6 +22,7 @@ object Prefs {
     private const val K_NOTIF_IN_ISLAND = "notifications_in_island"
     private const val K_BLOCKED_APPS = "blocked_activity_apps"
     private const val K_SEEN_APPS = "seen_activity_apps"
+    private const val K_HIDE_DUPLICATES = "hide_duplicate_notifications"
 
     private var sp: SharedPreferences? = null
 
@@ -81,6 +82,16 @@ object Prefs {
     var notificationsInIsland: Boolean
         get() = p().getBoolean(K_NOTIF_IN_ISLAND, false)
         set(v) { p().edit().putBoolean(K_NOTIF_IN_ISLAND, v).commit() }
+
+    /**
+     * Option v1.3.0 : quand une activité est affichée dans l'île, sa notification d'origine
+     * (Spotify MediaStyle, Maps, minuteur…) est mise en sourdine par le service d'écoute pour
+     * éviter le doublon dans le tiroir de notifications. Android refuse parfois : ce n'est
+     * jamais forcé (aucune annulation d'une notification permanente n'est possible).
+     */
+    var hideDuplicateNotifications: Boolean
+        get() = p().getBoolean(K_HIDE_DUPLICATES, true)
+        set(v) { p().edit().putBoolean(K_HIDE_DUPLICATES, v).commit() }
 
     /** Applis dont les activités sont ignorées dans l'île (réglage par appli). */
     var blockedActivityApps: Set<String>

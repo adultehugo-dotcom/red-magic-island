@@ -173,10 +173,10 @@ object DemoData {
                     kind = ActivityKind.NAVIGATION,
                     appLabel = "Maps",
                     packageName = "demo",
-                    title = "Tournez à droite",
-                    subtitle = "sur Boulevard Voltaire",
+                    title = "Rte du Chalet-Vieux",
+                    subtitle = "Tournez à droite dans 210 m",
                     text = "Puis 1,2 km · arrivée 14:32",
-                    compactText = "12 min",
+                    compactText = "210 m",
                     progress = 0.42f,
                     startWallMs = 1_700_000_002_000L,
                 )
@@ -322,8 +322,8 @@ object DemoData {
             DemoScenario.NAVIGATION -> out.add(
                 LiveActivity(
                     id = "preview:nav", kind = ActivityKind.NAVIGATION, appLabel = "Maps", packageName = "demo",
-                    title = "Tournez à droite", subtitle = "sur Boulevard Voltaire", text = "Puis 1,2 km · arrivée 14:32",
-                    compactText = "12 min", progress = 0.42f, startWallMs = 1_700_000_002_000L,
+                    title = "Rte du Chalet-Vieux", subtitle = "Tournez à droite dans 210 m", text = "Puis 1,2 km · arrivée 14:32",
+                    compactText = "210 m", progress = 0.42f, startWallMs = 1_700_000_002_000L,
                 )
             )
             DemoScenario.CALL -> out.add(

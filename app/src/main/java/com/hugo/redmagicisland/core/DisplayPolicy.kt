@@ -197,3 +197,51 @@ fun computeDisplayVerdict(
         placement = placement,
     )
 }
+
+/**
+ * Statut et texte honnêtes d'un module de diagnostic (v1.3.0).
+ * - « immersif » et « flou » ne sont pas utilisés par l'appli : jamais de KO rouge, mais
+ *   « Non utilisé » avec l'explication ;
+ * - un ordre de couches que l'accessibilité ne liste pas est « Non vérifiable », jamais KO rouge ;
+ * - seuls les vrais échecs critiques restent en KO rouge.
+ */
+fun diagStatusFor(
+    id: String,
+    ok: Boolean,
+    critical: Boolean,
+    value: String,
+    displayMode: IslandDisplayMode,
+): Pair<DiagStatus, String> {
+    return when (id) {
+        "immersif" -> DiagStatus.NOT_USED to
+            "Non utilisé dans ce mode : la barre d'état réelle est masquée par la bande noire de l'île et la rangée est redessinée autour d'elle. Le mode immersif système (policy_control) n'est pas nécessaire."
+        "flou" -> DiagStatus.NOT_USED to
+            (if (ok) "Non utilisé : le thème Verre est dessiné par l'application (aucun flou d'arrière-plan système)."
+            else "Non utilisé : le thème Verre est dessiné par l'application ; le flou système est indisponible, sans effet sur l'île.")
+        "masque" -> when {
+            ok -> DiagStatus.OK to value
+            value.startsWith("non vérifi", ignoreCase = true) || value.startsWith("non list", ignoreCase = true) ->
+                DiagStatus.UNVERIFIED to ("Non vérifiable ici : $value")
+            else -> if (critical) DiagStatus.FAIL to value else DiagStatus.INFO to value
+        }
+        else -> when {
+            ok -> DiagStatus.OK to value
+            critical -> DiagStatus.FAIL to value
+            else -> DiagStatus.INFO to value
+        }
+    }
+}
+
+/**
+ * Masquage automatique en plein écran (v1.3.0) : jamais quand une activité est en cours
+ * (navigation, musique, minuteur, appel, enregistrement…), jamais quand le tiroir de
+ * notifications est ouvert, et seulement après deux détections consécutives (anti-clignotement).
+ */
+fun shouldAutoHideFullscreen(
+    preferenceEnabled: Boolean,
+    fullscreenDetected: Boolean,
+    consecutiveDetections: Int,
+    activeActivities: Int,
+    shadeOpen: Boolean,
+): Boolean = preferenceEnabled && fullscreenDetected && consecutiveDetections >= 2 &&
+    activeActivities == 0 && !shadeOpen

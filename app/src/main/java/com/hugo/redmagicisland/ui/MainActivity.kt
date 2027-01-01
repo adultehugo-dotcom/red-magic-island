@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.hugo.redmagicisland.core.DemoData
 import com.hugo.redmagicisland.core.DemoScenario
+import com.hugo.redmagicisland.core.DiagStatus
 import com.hugo.redmagicisland.core.IslandDisplayMode
 import com.hugo.redmagicisland.core.IslandSize
 import com.hugo.redmagicisland.core.IslandState
@@ -327,25 +328,23 @@ private fun IslandPreview(ctx: Context, refresh: Int) {
     val rim = remember(refresh) { Prefs.rimThicknessDp }
     val notifs = remember(refresh) { DemoData.notifications(ctx) }
     val acts = remember(refresh, pvScenario) { DemoData.previewActivities(ctx, pvScenario) }
-    val backdrop = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(22.dp))
+    val snap = remember(refresh) { DemoData.snapshot(ctx) }
+    val backdrop = Modifier.fillMaxWidth().height(214.dp).clip(RoundedCornerShape(22.dp))
         .background(Brush.linearGradient(listOf(Color(0xFFE8EEF7), Color(0xFFB9C7DC), Color(0xFF7F93AE))))
 
     Box(backdrop) {
         Canvas(Modifier.fillMaxSize()) {
-            drawCircle(Color(0xCCFF7A59), radius = size.width * 0.22f, center = Offset(size.width * 0.16f, size.height * 0.60f))
-            drawCircle(Color(0xCC5AC8FA), radius = size.width * 0.20f, center = Offset(size.width * 0.84f, size.height * 0.78f))
-            drawCircle(Color(0x66FFFFFF), radius = size.width * 0.10f, center = Offset(size.width * 0.56f, size.height * 0.30f))
+            drawCircle(Color(0xCCFF7A59), radius = size.width * 0.22f, center = Offset(size.width * 0.16f, size.height * 0.66f))
+            drawCircle(Color(0xCC5AC8FA), radius = size.width * 0.20f, center = Offset(size.width * 0.84f, size.height * 0.82f))
+            drawCircle(Color(0x66FFFFFF), radius = size.width * 0.10f, center = Offset(size.width * 0.56f, size.height * 0.36f))
         }
-        // Fausses vraies icônes système transparentes autour de la pilule (comme sur iPhone).
-        Text("22:48", color = Texte, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 2.dp))
-        Text("23 %", color = Texte, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 2.dp))
         // Texte blanc sous l'île : prouve qu'il ne se lit jamais à travers la capsule.
         Text(
             "Aide\nUtiliser l'île",
             color = Texte,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 14.dp, top = 70.dp),
+            modifier = Modifier.padding(start = 14.dp, top = 92.dp),
         )
         AndroidView(
             factory = { c -> IslandView(c).apply { previewMode = true; host = null; shaderEnabled = false } },
@@ -358,9 +357,14 @@ private fun IslandPreview(ctx: Context, refresh: Int) {
                 v.sizeScale = sizeChoice.scale
                 v.rimThicknessDp = rim
                 v.blurEnabled = false
+                v.snapshot = snap
+                v.media = DemoData.media(ctx)
                 v.notifications = notifs
                 v.activities = acts
                 v.secondSwapped = false
+                v.statusBarHeightPx = 0f
+                v.overStatusBar = true
+                v.rowReservationActive = true
                 v.previewState = if (pvExpanded) IslandState.MEDIA else IslandState.COLLAPSED
                 v.previewExpansion = if (pvExpanded) 1f else 0f
                 v.refreshData()
@@ -411,6 +415,7 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
     val haptic = remember(refresh, styleVersion) { Prefs.hapticEnabled }
     val autoHideFs = remember(refresh, styleVersion) { Prefs.autoHideFullscreen }
     val notifsInIsland = remember(refresh, styleVersion) { Prefs.notificationsInIsland }
+    val hideDup = remember(refresh, styleVersion) { Prefs.hideDuplicateNotifications }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onRefresh() }
 
@@ -473,10 +478,17 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
             }
             SwitchRow(
                 "Masquer l'île en plein écran",
-                "Jeu, vidéo ou plein écran immersif : l'île s'efface, puis revient à la sortie. Détecté par les fenêtres du service d'accessibilité (barre d'état absente + appli plein écran), sans lire aucun texte. Si la détection se trompe, désactive cette option pour garder l'île ; l'action « Masquer » de la notification reste un masquage manuel.",
+                "Jeu, vidéo ou plein écran immersif SANS activité en cours : l'île s'efface, puis revient à la sortie. Jamais masquée quand une activité tourne (musique, navigation, minuteur) ni quand le tiroir de notifications est ouvert, et seulement après deux mesures cohérentes. Si la détection se trompe, désactive cette option ; l'action « Masquer » de la notification reste un masquage manuel.",
                 autoHideFs,
             ) { on ->
                 Prefs.autoHideFullscreen = on; styleVersion++; IslandService.onStyleChanged(); onRefresh()
+            }
+            SwitchRow(
+                "Masquer les notifications d'activité en double",
+                "Activé par défaut : quand une activité est dans l'île (musique Spotify, navigation Maps…), sa notification source est mise en sourdine. Android interdit d'annuler une notification permanente ; la sourdine est le moyen propre prévu par le système. La notification revient dès que l'activité s'arrête. Désactive cette option pour laisser les notifications des applis visibles.",
+                hideDup,
+            ) { on ->
+                Prefs.hideDuplicateNotifications = on; styleVersion++; IslandService.onStyleChanged(); onRefresh()
             }
             SwitchRow(
                 "Afficher les notifications normales dans l'île",
@@ -561,15 +573,13 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
             Text("3. Affichage au-dessus de la barre d'état (accessibilité)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Mesuré sur ton RedMagic 11 Pro (REDMAGICOS11.5.9MR1_EA) : la fenêtre d'overlay classique " +
-                    "(TYPE_APPLICATION_OVERLAY) est dessinée SOUS la barre d'état, et policy_control=immersive.status=* " +
-                    "est ignoré par SystemUI. L'appli utilise donc un service d'accessibilité : il autorise une fenêtre " +
-                    "TYPE_ACCESSIBILITY_OVERLAY (couche 31, au-dessus de la barre d'état). En mode « Île iPhone » (par défaut), " +
-                    "aucun masque n'est posé : seule la pilule est noire, le haut de l'écran reste celui de l'appli et la barre " +
-                    "réelle (heure, batterie…) reste visible à gauche et à droite. En mode « Barre noire intégrée », le service " +
-                    "recouvre toute la largeur par un masque NOIR OPAQUE #000000 (hauteur exacte de la barre) avec une seule " +
-                    "rangée d'icônes façon iPhone. Si ce type de fenêtre est refusé, l'appli se replie automatiquement sur " +
-                    "l'overlay classique placé SOUS la barre d'état : l'île reste visible, mais pas par-dessus.",
+                "Android ne permet pas de décaler les icônes de la barre réelle d'une autre appli. La fenêtre de l'île " +
+                    "(service d'accessibilité, TYPE_ACCESSIBILITY_OVERLAY, couche 31) occupe donc toute la largeur du haut : " +
+                    "elle dessine une bande NOIRE OPAQUE et redessine la rangée complète avec les vraies données (heure, " +
+                    "icônes de notifications, Wi-Fi, signal, batterie, vitesse) de part et d'autre de l'île. La rangée réelle " +
+                    "est masquée dessous : rien n'est recouvert ni coupé, dans les deux modes d'affichage et aussi quand " +
+                    "l'île est étirée. Si ce type de fenêtre est refusé, l'appli se replie automatiquement sur l'overlay " +
+                    "classique placé SOUS la barre d'état : l'île reste visible, mais pas par-dessus.",
                 color = TexteDoux, fontSize = 14.sp,
             )
             Spacer(Modifier.height(8.dp))
@@ -604,22 +614,20 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
         }
 
         CarteCol {
-            Text("4. Barre d'état : couverture ou mode immersif système", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
+            Text("4. Mode immersif système (inutilisé, conservé)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Le mode immersif système (policy_control) est conservé mais il est IGNORÉ par REDMAGICOS sur ce téléphone : " +
-                    "le Diagnostic ne le marque OK que si la barre d'état est réellement masquée. En mode « Île iPhone » (par défaut), " +
-                    "la barre réelle reste visible à gauche et à droite de la pilule : c'est voulu, c'est ce que montre la vidéo, et " +
-                    "l'appli en dessous reste intacte autour de l'île. Pour un haut d'écran 100 % noir sans icônes réelles, choisis " +
-                    "« Barre noire intégrée » dans Réglages : elle recouvre toute la largeur avec le masque du service d'accessibilité " +
-                    "(section 3). Les options ci-dessous ne s'appliquent qu'en barre noire.",
+                "Depuis la v1.3.0, les deux modes d'affichage (« Île iPhone » et « Barre noire intégrée ») utilisent la bande " +
+                    "noire opaque et la rangée redessinée autour de l'île (section 3) : ces réglages système ne sont plus " +
+                    "nécessaires. Le mode immersif (policy_control) est ignoré par REDMAGICOS sur ce téléphone et n'est pas " +
+                    "utilisé : le Diagnostic l'affiche désormais en « non utilisé dans ce mode », pas en KO.",
                 color = TexteDoux, fontSize = 14.sp,
             )
             Spacer(Modifier.height(8.dp))
-            ModeLine("Couverture", "L'île étirée couvre toute la largeur et cache les icônes système en dessous. Repliée, tes icônes système restent visibles aux coins.", mode.value == StatusMode.COVER) {
+            ModeLine("Couverture", "Réglage conservé pour compatibilité : la bande et la rangée redessinée sont identiques dans les deux modes.", mode.value == StatusMode.COVER) {
                 Prefs.statusMode = StatusMode.COVER; mode.value = StatusMode.COVER
             }
-            ModeLine("Immersif (recommandé)", "La vraie barre d'état est masquée avec Settings.Global (policy_control immersive.status=*). L'île est alors seule en haut. Demande une permission accordée une fois par adb, sans root.", mode.value == StatusMode.IMMERSIVE) {
+            ModeLine("Immersif", "Non utilisé : policy_control immersive.status=* est ignoré par REDMAGICOS.", mode.value == StatusMode.IMMERSIVE) {
                 Prefs.statusMode = StatusMode.IMMERSIVE; mode.value = StatusMode.IMMERSIVE
             }
             Spacer(Modifier.height(10.dp))
@@ -728,8 +736,8 @@ private fun DiagTab(diag: List<ModuleDiag>, refresh: Int, onRefresh: () -> Unit)
             )
             Spacer(Modifier.height(6.dp))
             proof.lines().forEach { (k, v) ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                    Text(k, color = TexteDoux, fontSize = 12.sp, modifier = Modifier.width(170.dp))
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(k, color = TexteDoux, fontSize = 12.sp)
                     Text(v, color = Texte, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
             }
@@ -754,8 +762,8 @@ private fun DiagTab(diag: List<ModuleDiag>, refresh: Int, onRefresh: () -> Unit)
             Text("Téléphone", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(6.dp))
             info.forEach { (k, v) ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                    Text(k, color = TexteDoux, fontSize = 13.sp, modifier = Modifier.width(190.dp))
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(k, color = TexteDoux, fontSize = 13.sp)
                     Text(v, color = Texte, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                 }
             }
@@ -765,18 +773,38 @@ private fun DiagTab(diag: List<ModuleDiag>, refresh: Int, onRefresh: () -> Unit)
 
 @Composable
 private fun DiagLine(d: ModuleDiag) {
-    val color = if (d.ok) Vert else if (d.critical) Rouge else Orange
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 5.dp).size(10.dp).clip(CircleShape).background(color))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(d.label, color = Texte, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                if (!d.critical) Text("  optionnel", color = Orange, fontSize = 11.sp)
+    // v1.3.0 : une ligne par module — libellé à gauche, état à droite, explication lisible dessous.
+    // Jamais de colonne de lettres ni de titre qui chevauche : chaque texte a sa propre largeur.
+    val color = when (d.status) {
+        DiagStatus.OK -> Vert
+        DiagStatus.FAIL -> Rouge
+        DiagStatus.INFO -> Orange
+        DiagStatus.NOT_USED -> TexteDoux
+        DiagStatus.UNVERIFIED -> Orange
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                d.label,
+                color = Texte,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = 0.18f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(d.status.label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
-            Text(if (d.ok) "OK — ${d.value}" else "KO — ${d.value}", color = if (d.ok) TexteDoux else color, fontSize = 13.sp)
         }
-        Text(if (d.ok) "OK" else "KO", color = color, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            d.value,
+            color = if (d.status == DiagStatus.OK) TexteDoux else color,
+            fontSize = 13.sp,
+        )
     }
 }
 
@@ -801,8 +829,10 @@ private fun AideTab() {
                 "Glisse horizontalement sur une île : échange la pilule et le cercle quand il y a deux activités ; masque l'activité quand elle est seule (elle revient si elle est republiée).",
                 "Glisse vers le haut sur la carte dépliée pour la replier. Un appui hors de la carte la replie aussi.",
                 "Dans la carte : lecture/précédent/suivant et glisse sur la barre de progression, boutons Pause/Arrêter, Muet/Haut-parleur/Raccrocher, Suivant/Fermer selon l'activité.",
-                "Dans la pilule compacte : pochette (ou glyphe) à gauche, onde animée à droite. L'onde ne tourne que si la musique joue ou si un enregistrement est en cours (~30 i/s) ; rien n'est redessiné au repos.",
-                "Les notifications normales n'apparaissent plus dans l'île par défaut : active « Afficher les notifications normales dans l'île » dans Réglages pour l'ancienne carte notification. Les notifications permanentes (minuteur, navigation, appel, enregistrement, partage…) deviennent des activités.",
+                "Dans la pilule compacte : pochette (ou glyphe) à gauche, onde animée à droite. L'onde ne tourne que si la musique joue ou si un enregistrement est en cours (~60 i/s) ; rien n'est redessiné au repos.",
+                "La rangée du haut est redessinée autour de l'île (heure, icônes, Wi-Fi, signal, batterie, vitesse) sur une bande noire opaque : Android ne permet pas de décaler les icônes système d'une autre appli, la rangée réelle est donc masquée dessous.",
+                "Quand une activité est dans l'île, sa notification source est mise en sourdine (et non annulée : Android l'interdit pour une notification permanente). Option « Masquer les notifications d'activité en double » dans Réglages, activée par défaut.",
+                "Les notifications normales n'apparaissent plus dans l'île par défaut : active « Afficher les notifications normales dans l'île » dans Réglages pour l'ancienne carte notification. Seules les notifications permanentes vivantes (chrono, progression, minuteur, navigation, appel, enregistrement, partage…) deviennent des activités.",
                 "Glisse l'île vers le bas depuis le bord haut de l'écran pour la masquer (ou action « Masquer » de la notification permanente).",
                 "La liste « Applis autorisées dans l'île » (Réglages) montre les applis qui ont publié une activité : désactive celles à ignorer.",
                 "Onglet Démo : choisis Musique, Musique + minuteur, Minuteur, Navigation, Appel, Enregistrement, Partage ou Notes pour tester chaque carte et ses gestes sans attendre une vraie appli.",
@@ -821,10 +851,11 @@ private fun AideTab() {
             Text("Limites connues", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(6.dp))
             Text(
-                "• Aucun flou d'arrière-plan système n'est utilisé : le thème « Verre » dessine sa réfraction de bord par shader AGSL sur son propre contenu, sans jamais laisser lire l'appli derrière.\n" +
-                    "• La détection du plein écran se base sur les fenêtres du service d'accessibilité (barre d'état absente + appli plein écran) ; si une appli cache sa barre sans être en plein écran, désactive l'option dans Réglages.\n" +
-                    "• La carte notification lit le titre, le texte et les actions fournis par les notifications ; certaines applis masquent leur contenu tant que l'écran est verrouillé.\n" +
-                    "• Le mode immersif système (policy_control) reste ignoré par REDMAGICOS : le masque noir de l'île est la solution, pas policy_control.",
+                "• Aucun flou d'arrière-plan système n'est utilisé : le thème « Verre » est dessiné au Canvas (dégradé froid, voile diagonal, grain, double liseré) sur son propre contenu, sans jamais laisser lire l'appli derrière.\n" +
+                    "• Android ne permet pas de décaler les icônes de la barre d'état réelle : la fenêtre de l'île couvre toute la largeur du haut, masque la rangée réelle par une bande noire opaque et redessine la rangée complète de part et d'autre de l'île.\n" +
+                    "• Android interdit d'annuler une notification permanente (MediaStyle, navigation) : l'appli la met en sourdine pendant l'activité, elle revient dès que l'activité s'arrête.\n" +
+                    "• La détection du plein écran se base sur les fenêtres du service d'accessibilité (barre d'état absente + appli plein écran), jamais quand une activité tourne ni quand le tiroir est ouvert ; si une appli cache sa barre sans être en plein écran, désactive l'option dans Réglages.\n" +
+                    "• La carte notification lit le titre, le texte et les actions fournis par les notifications ; certaines applis masquent leur contenu tant que l'écran est verrouillé.",
                 color = TexteDoux, fontSize = 14.sp,
             )
         }
@@ -850,22 +881,20 @@ private fun StylePreview(
     val snap = remember(refresh) { DemoData.snapshot(ctx) }
     val notifs = remember(refresh) { DemoData.notifications(ctx) }
     val acts = remember(refresh, styleVersion, pvScenario) { DemoData.previewActivities(ctx, pvScenario) }
-    val backdrop = Modifier.fillMaxWidth().height(196.dp).clip(RoundedCornerShape(18.dp))
+    val backdrop = Modifier.fillMaxWidth().height(214.dp).clip(RoundedCornerShape(18.dp))
         .background(Brush.linearGradient(listOf(Color(0xFFE9EFF8), Color(0xFFB7C5D9), Color(0xFF7F92AC))))
 
     Box(backdrop) {
         Canvas(Modifier.fillMaxSize()) {
-            drawCircle(Color(0xCCFF7A59), radius = size.width * 0.22f, center = Offset(size.width * 0.16f, size.height * 0.62f))
-            drawCircle(Color(0xCC5AC8FA), radius = size.width * 0.20f, center = Offset(size.width * 0.84f, size.height * 0.78f))
+            drawCircle(Color(0xCCFF7A59), radius = size.width * 0.22f, center = Offset(size.width * 0.16f, size.height * 0.66f))
+            drawCircle(Color(0xCC5AC8FA), radius = size.width * 0.20f, center = Offset(size.width * 0.84f, size.height * 0.82f))
         }
-        Text("22:48", color = Texte, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 2.dp))
-        Text("23 %", color = Texte, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 2.dp))
         Text(
             "Aide\nUtiliser l'île",
             color = Texte,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 14.dp, top = 74.dp),
+            modifier = Modifier.padding(start = 14.dp, top = 92.dp),
         )
         AndroidView(
             factory = { c -> IslandView(c).apply { previewMode = true; host = null; shaderEnabled = false } },
@@ -883,9 +912,11 @@ private fun StylePreview(
                 v.blurEnabled = false
                 v.activities = acts
                 v.secondSwapped = false
+                v.statusBarHeightPx = 0f
+                v.overStatusBar = true
+                v.rowReservationActive = true
                 v.previewState = if (pvExpanded) IslandState.MEDIA else IslandState.COLLAPSED
                 v.previewExpansion = if (pvExpanded) 1f else 0f
-                v.previewTopAtZero = false
                 v.refreshData()
             },
         )
