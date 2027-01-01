@@ -1,0 +1,38 @@
+name: Apply v1.2.0 fixes payload
+# Recupere l'archive des correctifs v1.2.0, verifie son empreinte SHA-256, l'extrait a la racine,
+# puis pousse sur main. Ce workflow se supprime lui-meme dans le commit.
+on:
+  workflow_dispatch:
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Telecharger, verifier et extraire
+        run: |
+          EXPECTED="e264dfd2fc87cf6bcd1b13229cc7ed00ab2eac46e87b6ef83c06b304298170f5"
+          PAGE="$(curl -fsSL --max-time 60 -A 'Mozilla/5.0' 'https://tmpfiles.org/wdeKe4ODPRaT/payload2.txz')"
+          URL="$(echo "$PAGE" | grep -oE 'https://tmpfiles\.org/dl/[^"]+/payload2\.txz' | head -1)"
+          echo "lien=$URL"
+          test -n "$URL"
+          curl -fsSL --max-time 180 -A 'Mozilla/5.0' --retry 3 -o /tmp/payload2.txz "$URL"
+          ACTUAL="$(sha256sum /tmp/payload2.txz | cut -d' ' -f1)"
+          echo "attendu=$EXPECTED actuel=$ACTUAL"
+          test "$EXPECTED" = "$ACTUAL"
+          tar xJf /tmp/payload2.txz -C .
+          git status --short | head -80
+
+      - name: Commit et push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -q .github/workflows/apply-v121.yml
+          git add -A
+          git commit -m "v1.2.0 : correctifs audit (animation, activites masquees, notification legacy)"
+          git push origin HEAD:main
