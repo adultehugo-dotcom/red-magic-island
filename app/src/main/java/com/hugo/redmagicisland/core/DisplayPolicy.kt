@@ -30,6 +30,27 @@ fun errorText(type: IslandWindowType, t: Throwable): String {
 }
 
 /**
+ * Message lisible pour un retrait de fenêtre en échec : raison + début de la pile d'appels.
+ * Gardé pur (sans Android) pour être testé en JUnit.
+ */
+fun formatRemovalError(title: String, wmLabel: String, t: Throwable): String {
+    val msg = t.message?.takeIf { it.isNotBlank() }?.let { " : $it" } ?: ""
+    val frames = try {
+        t.stackTraceToString().lineSequence()
+            .filter { it.trimStart().startsWith("at ") }
+            .take(5)
+            .joinToString("\n")
+    } catch (_: Throwable) {
+        ""
+    }
+    return buildString {
+        append("retrait de '").append(title).append("' (").append(wmLabel).append(") échoué : ")
+        append(t.javaClass.simpleName).append(msg)
+        if (frames.isNotEmpty()) append("\n").append(frames)
+    }
+}
+
+/**
  * Exécute le plan dans l'ordre : pour chaque type, demande l'hôte (Context + WindowManager) correspondant,
  * tente l'ajout, et en cas de refus ou d'hôte absent passe au type suivant.
  * Le premier refus est conservé comme [OverlayAttemptResult.error] même si le repli réussit,
@@ -76,6 +97,9 @@ data class DisplayVerdict(
  * @param windowVisibility View.VISIBLE = 0, View.INVISIBLE = 4, View.GONE = 8 (valeurs Android).
  * @param islandLayer couche de la fenêtre de l'île lue dans AccessibilityWindowInfo (service d'accessibilité).
  * @param statusBarLayer couche de la fenêtre de la barre d'état lue dans AccessibilityWindowInfo.
+ * @param islandSeenByAccessibility true = la sonde du service d'accessibilité voit une fenêtre 'RedMagicIsland'
+ *   (même si le service n'a plus de vue suivie : retrait en cours, fenêtre orpheline ou preuve périmée).
+ * @param lastRemoveError raison + pile du dernier retrait en échec (null = aucun).
  */
 fun computeDisplayVerdict(
     islandEnabled: Boolean,
@@ -90,6 +114,8 @@ fun computeDisplayVerdict(
     islandLayer: Int?,
     statusBarLayer: Int?,
     hasMask: Boolean,
+    islandSeenByAccessibility: Boolean = false,
+    lastRemoveError: String? = null,
 ): DisplayVerdict {
     val rawTypeLabel = when (type) {
         IslandWindowType.ACCESSIBILITY -> "TYPE_ACCESSIBILITY_OVERLAY (accessibilité)"
@@ -107,7 +133,23 @@ fun computeDisplayVerdict(
         else -> null
     }
     val overStatus = type == IslandWindowType.ACCESSIBILITY && !forceBelowStatusBar
+    // Une fenêtre d'île vue par la sonde ne doit JAMAIS être présentée comme « aucune fenêtre ».
+    val seenWithoutView = !hasView && islandSeenByAccessibility
+    val typeLabel = when {
+        hasView -> rawTypeLabel
+        seenWithoutView -> "fenêtre d'île vue par l'accessibilité (non suivie par le service)"
+        else -> "aucune"
+    }
     val placement = when {
+        seenWithoutView -> buildString {
+            if (islandEnabled) {
+                append("fenêtre d'île encore vue par l'accessibilité (couche ${islandLayer ?: "?"}) sans vue suivie par le service")
+            } else {
+                append("île désactivée, mais fenêtre d'île encore vue par l'accessibilité (couche ${islandLayer ?: "?"})")
+            }
+            if (!lastRemoveError.isNullOrBlank()) append(" — retrait en échec : $lastRemoveError")
+            else append(" — retrait non confirmé")
+        }
         !hasView && !islandEnabled -> "île désactivée (aucune fenêtre)"
         !hasView && lastError != null -> "échec d'affichage : $lastError"
         !hasView -> "aucune fenêtre (île masquée ou service arrêté)"
@@ -127,7 +169,7 @@ fun computeDisplayVerdict(
         else "sous la barre d'état (repli visible, pas par-dessus)"
     }
     return DisplayVerdict(
-        typeLabel = if (hasView) rawTypeLabel else "aucune",
+        typeLabel = typeLabel,
         windowLive = live,
         aboveStatusBar = measuredAbove,
         placement = placement,
