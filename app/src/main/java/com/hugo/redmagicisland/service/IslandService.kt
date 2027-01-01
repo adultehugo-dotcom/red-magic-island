@@ -40,6 +40,7 @@ import com.hugo.redmagicisland.core.DisplayProof
 import com.hugo.redmagicisland.core.IslandArrangement
 import com.hugo.redmagicisland.core.IslandDisplayMode
 import com.hugo.redmagicisland.core.IslandState
+import com.hugo.redmagicisland.core.LiveActivity
 import com.hugo.redmagicisland.core.IslandTheme
 import com.hugo.redmagicisland.core.IslandWindowType
 import com.hugo.redmagicisland.core.LayoutPolicy
@@ -312,8 +313,22 @@ class IslandService : Service(), IslandView.Host {
     private var curAutoHideFullscreen: Boolean = true
     private var curDisplayMode: IslandDisplayMode = IslandDisplayMode.IPHONE
     private var curNotifsInIsland: Boolean = false
-    /** Activités masquées par un glissement horizontal (elles reviennent si elles sont republiées). */
-    private val hiddenActivityIds = HashSet<String>()
+    /** Activités masquées par glissement horizontal : id → signature de contenu au moment du masquage. */
+    private val hiddenActivitySignatures = HashMap<String, String>()
+
+    private fun activitySignature(a: LiveActivity): String =
+        "${a.kind}|${a.title}|${a.subtitle}|${a.text}|${a.compactText}"
+
+    /**
+     * Activités visibles. Une activité masquée revient dès qu'elle disparaît puis réapparaît,
+     * ou que son contenu change (nouvelle piste, nouveau minuteur, nouveau message…).
+     */
+    private fun visibleActivities(): List<LiveActivity> {
+        val acts = Repository.activities.value
+        val sigs = acts.associate { it.id to activitySignature(it) }
+        hiddenActivitySignatures.entries.removeAll { (id, sig) -> sigs[id] != sig }
+        return acts.filter { it.id !in hiddenActivitySignatures }
+    }
 
     // Masquage automatique en plein écran.
     private var autoHiddenFullscreen = false
@@ -731,7 +746,7 @@ class IslandService : Service(), IslandView.Host {
             v.displayMode = curDisplayMode
             v.sizeScale = curSizeScale
             v.rimThicknessDp = curRimDp
-            v.activities = Repository.activities.value.filter { it.id !in hiddenActivityIds }
+            v.activities = visibleActivities()
             v.notifications = Repository.notifications.value
             v.secondSwapped = false
             val p = WindowManager.LayoutParams(
@@ -754,7 +769,7 @@ class IslandService : Service(), IslandView.Host {
 
             v.snapshot = Repository.snapshot.value
             v.media = Repository.media.value
-            v.activities = Repository.activities.value.filter { it.id !in hiddenActivityIds }
+            v.activities = visibleActivities()
             v.setState(IslandState.COLLAPSED, animate = false)
             scheduleVerification()
             OverlayLog.i("attemptAddWindows OK : type=${OverlayLog.typeName(paramsType)} hôte=$hostLabel ${OverlayLog.wmLabel(w)}")
@@ -1236,9 +1251,30 @@ class IslandService : Service(), IslandView.Host {
     override fun onHideActivity(index: Int) {
         val v = view ?: return
         val act = v.activityAt(index) ?: return
-        hiddenActivityIds.add(act.id)
+        hiddenActivitySignatures[act.id] = activitySignature(act)
         if (v.state != IslandState.COLLAPSED) v.setState(IslandState.COLLAPSED, animate = true)
-        v.activities = Repository.activities.value.filter { it.id !in hiddenActivityIds }
+        v.activities = visibleActivities()
+        haptic(expand = false)
+    }
+
+    override fun onOpenNotification(key: String) {
+        val v = view ?: return
+        cancelAutoPop()
+        val list = Repository.notifications.value
+        val n = list.firstOrNull { it.key == key } ?: list.firstOrNull()
+        val pi = n?.contentIntent
+        if (pi != null) {
+            try {
+                pi.send()
+            } catch (t: Throwable) {
+                // FRAGILE-OS: PendingIntent de notification devenue invalide.
+                OverlayLog.w("ouverture notification '$key' échouée : ${t.javaClass.simpleName}: ${t.message}")
+                if (!Prefs.demoMode && n != null) launchPackage(n.packageName)
+            }
+        } else if (!Prefs.demoMode && n != null) {
+            launchPackage(n.packageName)
+        }
+        v.setState(IslandState.COLLAPSED, animate = true)
         haptic(expand = false)
     }
 
@@ -1267,9 +1303,7 @@ class IslandService : Service(), IslandView.Host {
     private fun onDataChanged() {
         val v = view
         val notifs = Repository.notifications.value
-        val acts = Repository.activities.value
-        hiddenActivityIds.retainAll(acts.map { it.id }.toSet())
-        val visibleActs = acts.filter { it.id !in hiddenActivityIds }
+        val visibleActs = visibleActivities()
         if (v != null) {
             v.snapshot = Repository.snapshot.value
             v.media = Repository.media.value
@@ -1316,7 +1350,7 @@ class IslandService : Service(), IslandView.Host {
             v.displayMode = curDisplayMode
             v.sizeScale = curSizeScale
             v.rimThicknessDp = curRimDp
-            v.activities = Repository.activities.value.filter { it.id !in hiddenActivityIds }
+            v.activities = visibleActivities()
             v.notifications = Repository.notifications.value
         }
         updateMetrics()

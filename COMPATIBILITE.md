@@ -14,7 +14,7 @@ Les points sensibles sont marqués `// FRAGILE-OS:` dans le code (`grep -rn "FRA
 | Kotlin / AGP / Gradle | 2.2.20 / 8.13.2 / 8.14.3 |
 | Compose | BOM 2025.12.01, activity-compose 1.11.0, lifecycle-runtime-compose 2.9.4 |
 | Keystore | `keystore/red-magic-island.jks`, alias `redmagicisland`, SHA-256 `f497bdae8dcf4540f9f9f09ce513ea91974aacdf614d539105090f4b80a36402` |
-| Testé sur | Compilation SDK 36, **64 tests unitaires JUnit** (9 `ActivityLayoutTest`, 5 `V12DefaultsTest`, 7 `IslandScreenshotTest` — 23 captures + contrôles pixels transparence/opacité/géométrie, 18 `DisplayPolicyTest`, 7 `StyleLayoutTest`, 7 `FormatTest`, 7 `AlertPolicyTest`, 4 `RepositoryAlertTest`), rendu JVM Robolectric (SDK 35, 1216×760 @ 520 dpi, 23 captures dans `docs/captures/v1.2.0/`), lint (0 erreur) et `assembleRelease` signé — **pas sur le RedMagic 11 Pro réel** (rendu GPU AGSL « Verre », ordre des couches sur REDMAGICOS, transparence réelle autour de la pilule, sources d'activités réelles, haptique à confirmer) |
+| Testé sur | Compilation SDK 36, **70 tests unitaires JUnit** (9 `ActivityLayoutTest`, 5 `V12DefaultsTest`, 6 `IslandGestureTest` — gestes réels sur `IslandView`, 7 `IslandScreenshotTest` — 23 captures + contrôles pixels transparence/opacité/géométrie, 18 `DisplayPolicyTest`, 7 `StyleLayoutTest`, 7 `FormatTest`, 7 `AlertPolicyTest`, 4 `RepositoryAlertTest`), rendu JVM Robolectric (SDK 35, 1216×760 @ 520 dpi, 23 captures dans `docs/captures/v1.2.0/`), lint (0 erreur) et `assembleRelease` signé — **pas sur le RedMagic 11 Pro réel** (rendu GPU AGSL « Verre », ordre des couches sur REDMAGICOS, transparence réelle autour de la pilule, sources d'activités réelles, haptique à confirmer) |
 
 ### Téléphone de Hugo (relevé dans l'onglet Diagnostic de la v1.0.0)
 
@@ -48,7 +48,8 @@ Version **1.2.0 / versionCode 6**, même package, même keystore, même signatur
 
 ### Tests et limites (v1.2.0)
 
-- `testDebugUnitTest` : **64 tests OK** (liste dans le tableau ci-dessus). Captures dans `docs/captures/v1.2.0/` (22 états + 1 comparaison v1.1.0 → v1.2.0).
+- `testDebugUnitTest` : **70 tests OK** (dont 6 `IslandGestureTest` : appui simple, appui long, glissement horizontal échanger/masquer, glissement vers le haut, appui notification legacy). Captures dans `docs/captures/v1.2.0/` (22 états + 1 comparaison v1.1.0 → v1.2.0).
+- **Correctifs post-audit** : animation 30 i/s coupée quand la carte musique est ouverte (l'enregistrement la garde) ; une activité masquée revient si son contenu change ou disparaît/réapparaît ; un appui sur la carte notification legacy ouvre son `contentIntent` (champ `ActiveNotification.contentIntent`).
 - **Pas testé sur le vrai RedMagic 11 Pro** : transparence réelle autour de la pilule au-dessus d'autres applis, ordre des couches, rendu GPU AGSL « Verre », haptique, gestes au doigt, et surtout **sources réelles d'activités** (toutes les applis ne publient pas de notification permanente ; les applis iPhone-only de la vidéo n'existent pas sur Android).
 - **Limite connue** : en mode Île iPhone, la barre d'état réelle à gauche/droite reste celle de l'appli en dessous (pas de transparence globale de la barre système sans root/Shizuku). C'est le comportement voulu, comme sur iPhone.
 

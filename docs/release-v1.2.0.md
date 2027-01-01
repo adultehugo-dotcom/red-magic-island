@@ -34,11 +34,19 @@ Même package `com.hugo.redmagicisland`, même keystore, même signature (`f497b
 - `ui/MainActivity.kt` : Accueil (scénarios démo), Réglages (mode d'affichage, notifications dans l'île, applis autorisées, aperçu), Diagnostic (carte « Activités en cours »), Aide réécrite.
 - `app/build.gradle.kts` : `versionCode 6`, `versionName 1.2.0`.
 
+## Correctifs après audit
+
+- **Batterie / animation** : l'onde à ~30 i/s s'arrête dès que la carte musique est ouverte (elle n'y est pas dessinée) ; l'enregistrement garde son onde dans la pilule et dans la carte.
+- **Activité masquée** : un glissement horizontal masque l'activité ; elle revient automatiquement si son contenu change (nouvelle piste, nouveau minuteur, nouveau message) ou si elle disparaît puis réapparaît (au lieu de rester masquée toute la session).
+- **Carte notification legacy** (option notifications dans l'île) : un appui sur le corps de la carte ouvre le `contentIntent` de la notification (ou son appli), plus l'activité en arrière-plan.
+- **Tests de gestes** : `IslandGestureTest` pilote la vraie `IslandView` (appui simple, appui long 380 ms, glissement horizontal échanger/masquer, glissement vers le haut replier, appui carte notification legacy).
+
 ## Preuves faites ici
 
-- `./gradlew --offline testDebugUnitTest` : **64 tests OK** :
+- `./gradlew --offline testDebugUnitTest` : **70 tests OK** :
   - `ActivityLayoutTest` (9) : classifieur, formats, priorité, compte à rebours/chrono/pause, progression musique, animation conditionnelle ;
   - `V12DefaultsTest` (5) : défauts (Île iPhone, notifications hors île, Noir Apple), persistance, liste blanche d'applis, 8 scénarios de démo, actions de démo ;
+  - `IslandGestureTest` (6) : gestes réels sur `IslandView` avec hôte factice (appui simple, appui long, swipe échanger/masquer, swipe haut, appui notification legacy) ;
   - `IslandScreenshotTest` réécrit (7 tests, 23 captures) : transparence autour de la pilule (pixels magenta intacts hors forme), pas de bande pleine largeur en mode iPhone, géométrie 120×34 dp / cercle / carte 350 dp / hauteurs 88–148 dp, opacité du corps sur fond blanc pur pour les 3 thèmes × toutes les activités (compact + cartes), masque pleine largeur en mode barre noire, comparaison v1.1.0 → v1.2.0 ;
   - `StyleLayoutTest` (7), `DisplayPolicyTest` (18), `AlertPolicyTest` (7), `FormatTest` (7), `RepositoryAlertTest` (4) inchangés et toujours verts.
 - Captures `docs/captures/v1.2.0/` : 22 états + 1 comparaison avant/après, 1216 × 760 px @ 520 dpi, sur fond clair avec texte blanc et fausse barre réelle visible à gauche/droite en mode Île iPhone.

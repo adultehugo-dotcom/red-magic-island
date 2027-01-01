@@ -27,6 +27,8 @@ data class ActiveNotification(
     val actions: List<NotifAction> = emptyList(),
     val whenMs: Long = 0L,
     val ongoing: Boolean = false,
+    /** Intent d'ouverture de la notification (appui sur le corps de la carte notification). */
+    val contentIntent: android.app.PendingIntent? = null,
 )
 
 /** Tout ce que l'île étirée « barre d'état » affiche. Un champ null = module indisponible, on ne dessine rien. */

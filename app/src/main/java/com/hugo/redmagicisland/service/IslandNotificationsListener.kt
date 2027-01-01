@@ -178,6 +178,7 @@ class IslandNotificationsListener : NotificationListenerService() {
                         actions = actions,
                         whenMs = sbn.postTime,
                         ongoing = false,
+                        contentIntent = n.contentIntent ?: launchPendingIntent(pkg),
                     )
                 )
                 if (outGlyphs.size < MAX_GLYPHS) outGlyphs.add(NotifGlyph(key, icon))

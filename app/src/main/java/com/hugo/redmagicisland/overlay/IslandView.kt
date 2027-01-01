@@ -74,6 +74,7 @@ class IslandView(context: Context) : View(context) {
         fun onMediaCommand(cmd: MediaCommand, seekFraction: Float?)
         fun onSwitchActivity()
         fun onHideActivity(index: Int)
+        fun onOpenNotification(key: String)
         fun onNotificationAction(key: String, actionIndex: Int)
     }
 
@@ -1319,8 +1320,12 @@ class IslandView(context: Context) : View(context) {
 
     private var lastAnimAt: Long = 0L
     private fun shouldAnimate(primary: LiveActivity?): Boolean {
-        if (previewMode) return false
-        return primary?.animates() == true && isAttachedToWindow
+        if (previewMode || !isAttachedToWindow) return false
+        if (primary?.animates() != true) return false
+        // La carte musique ne dessine aucune onde : inutile d'animer quand elle est ouverte.
+        // L'enregistrement garde son onde dans la pilule ET dans la carte.
+        if (primary.kind == ActivityKind.MUSIC && effectiveExpansion() >= 0.80f) return false
+        return true
     }
 
     private fun scheduleNextFrame() {
@@ -1477,7 +1482,11 @@ class IslandView(context: Context) : View(context) {
                 if (wasLong) return true
                 if (!wasMoved) {
                     if (isExpandedTarget) {
-                        h.onOpenActivity(0)
+                        if (effectiveDrawnState() == IslandState.NOTIFICATION && notifications.isNotEmpty()) {
+                            h.onOpenNotification(notifications.first().key)
+                        } else {
+                            h.onOpenActivity(0)
+                        }
                     } else if (wasCircle && hasSecondIsland()) {
                         h.onOpenActivity(1)
                     } else if (primaryActivity() != null) {
