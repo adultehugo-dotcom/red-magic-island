@@ -1,7 +1,8 @@
-name: Attach release assets (v1.3.0)
+name: Attach release assets (v1.4.0)
 
-# Reconstruit l'APK release signé (tests inclus), vérifie la signature, met à jour les notes,
-# puis attache à la release v1.3.0 l'APK et les captures de docs/captures/v1.3.0/.
+# Reconstruit l'APK release signé (tests inclus), vérifie la signature, enregistre les captures
+# dans le dépôt, met à jour les notes puis attache à la release v1.4.0 l'APK et les captures
+# de docs/captures/v1.4.0/ (régénérées par les tests Robolectric).
 on:
   workflow_dispatch:
 
@@ -25,6 +26,18 @@ jobs:
       - name: Tests unitaires + captures (rendus JVM du vrai IslandView)
         run: gradle --no-daemon testDebugUnitTest
 
+      - name: Enregistrer les captures v1.4.0 dans le dépôt
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/captures/v1.4.0
+          if git diff --cached --quiet; then
+            echo "Captures déjà à jour dans le dépôt."
+          else
+            git commit -m "docs: captures v1.4.0 (rendus JVM du vrai IslandView)"
+            git push origin HEAD:main
+          fi
+
       - name: Lint Android
         run: gradle --no-daemon lintDebug
 
@@ -37,22 +50,24 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           "$BT/apksigner" verify --print-certs "$APK"
           "$BT/aapt2" dump badging "$APK" | grep -E "^package:|uses-permission: name='android.permission.VIBRATE'"
-          cp "$APK" red-magic-island-1.3.0.apk
-          sha256sum red-magic-island-1.3.0.apk
+          "$BT/aapt2" dump badging "$APK" | grep -q "versionName='1.4.0'" || { echo "versionName inattendu"; exit 1; }
+          "$BT/aapt2" dump badging "$APK" | grep -q "versionCode='8'" || { echo "versionCode inattendu"; exit 1; }
+          cp "$APK" red-magic-island-1.4.0.apk
+          sha256sum red-magic-island-1.4.0.apk
 
-      - name: Publier APK et captures dans la release v1.3.0
+      - name: Publier APK et captures dans la release v1.4.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.3.0"
+          TAG="v1.4.0"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Red Magic Island v1.3.0" --notes-file docs/release-v1.3.0.md
+            gh release edit "$TAG" --title "Red Magic Island v1.4.0" --notes-file docs/release-v1.4.0.md
           else
-            gh release create "$TAG" --title "Red Magic Island v1.3.0" --notes-file docs/release-v1.3.0.md
+            gh release create "$TAG" --title "Red Magic Island v1.4.0" --notes-file docs/release-v1.4.0.md
           fi
-          gh release upload "$TAG" red-magic-island-1.3.0.apk --clobber
+          gh release upload "$TAG" red-magic-island-1.4.0.apk --clobber
           shopt -s nullglob
-          FILES=(docs/captures/v1.3.0/*.jpg)
+          FILES=(docs/captures/v1.4.0/*.jpg)
           if [ ${#FILES[@]} -gt 0 ]; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
           fi
