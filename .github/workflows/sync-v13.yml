@@ -14,7 +14,13 @@ jobs:
 
       - name: Extract and push
         run: |
-          curl -L --fail -o /tmp/rmi13.tar.xz "https://tmpfiles.org/dl/wHeRe6s4eXIw/rmi13.tar.xz"
+          set -eux
+          PAGE=$(curl -sL -A "Mozilla/5.0" "https://tmpfiles.org/wHeRe6s4eXIw/rmi13.tar.xz")
+          DL=$(printf '%s' "$PAGE" | grep -oE 'https?://tmpfiles.org/dl/[^"]+' | head -1)
+          echo "DL=$DL"
+          curl -L --fail -A "Mozilla/5.0" -o /tmp/rmi13.tar.xz "$DL"
+          ls -l /tmp/rmi13.tar.xz
+          file /tmp/rmi13.tar.xz
           tar -xJf /tmp/rmi13.tar.xz -C .
           rm -f .github/workflows/sync-v13.yml
           git add -A
