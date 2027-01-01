@@ -9,8 +9,10 @@ import com.hugo.redmagicisland.core.ModuleDiag
 import com.hugo.redmagicisland.core.ModuleState
 import com.hugo.redmagicisland.core.NotifGlyph
 import com.hugo.redmagicisland.core.Prefs
+import androidx.core.app.NotificationManagerCompat
 import com.hugo.redmagicisland.core.StatusSnapshot
 import com.hugo.redmagicisland.service.IslandNotificationsListener
+import com.hugo.redmagicisland.service.IslandService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -43,6 +45,8 @@ object Repository {
     @Volatile var onChange: (() -> Unit)? = null
     /** Appelé (sur le thread principal) quand une alerte de casse doit être notifiée. */
     @Volatile var onBreakage: ((List<String>) -> Unit)? = null
+    /** Appelé (sur le thread principal) quand tout remarche : annuler l'ancienne notification. */
+    @Volatile var onAlertCleared: (() -> Unit)? = null
 
     fun init(ctx: Context) {
         if (app == null) {
@@ -126,12 +130,15 @@ object Repository {
     fun runDiagnostics() {
         val ctx = app ?: return
         val demo = Prefs.demoMode
+        // Aucune alerte quand l'île est désactivée par Hugo ou en mode démo.
+        val allowAlerts = Prefs.islandEnabled && !demo
         val out = ArrayList<ModuleDiag>(ALL_MODULES.size)
-        val brokenNow = ArrayList<String>()
+        val outcomes = ArrayList<ModuleOutcome>(ALL_MODULES.size)
         for (m in ALL_MODULES) {
             val demoValue = m.demoDisplay
             if (demo && demoValue != null) {
                 out.add(ModuleDiag(m.id, m.label, true, demoValue, m.critical))
+                outcomes.add(ModuleOutcome(m.id, m.label, m.critical, true, demoValue))
                 continue
             }
             val st = runModule(m, ctx)
@@ -140,13 +147,11 @@ object Repository {
                 is ModuleState.Ok -> st.display
                 is ModuleState.Ko -> st.error
             }
-            if (ok) {
-                if (m.critical) Prefs.markEverOk(m.id)
-            } else if (m.critical && Prefs.wasEverOk(m.id)) {
-                brokenNow.add("${m.label.lowercase()} : $text")
-            }
+            if (ok && m.critical && m.id !in NEVER_ALERT_IDS) Prefs.markEverOk(m.id)
             out.add(ModuleDiag(m.id, m.label, ok, text, m.critical))
+            outcomes.add(ModuleOutcome(m.id, m.label, m.critical, ok, text))
         }
+        val brokenNow = computeBroken(outcomes, { id -> Prefs.wasEverOk(id) }, allowAlerts)
         _diag.value = out
         if (_broken.value != brokenNow) _broken.value = brokenNow
         if (brokenNow.isNotEmpty()) {
@@ -158,6 +163,11 @@ object Repository {
             }
         } else if (Prefs.lastAlertHash != null) {
             Prefs.lastAlertHash = null
+            try {
+                NotificationManagerCompat.from(ctx).cancel(IslandService.NOTIF_ID_ALERT)
+            } catch (_: Throwable) {
+            }
+            main.post { onAlertCleared?.invoke() }
         }
     }
 }

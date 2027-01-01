@@ -1,0 +1,170 @@
+package com.hugo.redmagicisland.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
+import android.provider.Settings
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
+import com.hugo.redmagicisland.data.Repository
+
+/** Résultat d'une lecture réelle des fenêtres affichées (via le service d'accessibilité). */
+data class WindowProbe(
+    /** true = au moins une fenêtre de barre d'état (TYPE_SYSTEM, bande en haut) est visible. */
+    val statusBarWindowVisible: Boolean,
+    /** true = la liste des fenêtres a pu être lue (le service est connecté). */
+    val listAvailable: Boolean,
+    val statusBarLayer: Int?,
+    val islandLayer: Int?,
+    val source: String,
+    val raw: String = "",
+)
+
+/**
+ * Service d'accessibilité minimal (aucune lecture de texte, aucun événement traité).
+ *
+ * Pourquoi il existe : sur REDMAGICOS (Android 16), une fenêtre TYPE_APPLICATION_OVERLAY est
+ * dessinée SOUS la barre d'état, et policy_control=immersive.status=* est ignoré. Une fenêtre
+ * TYPE_ACCESSIBILITY_OVERLAY (couche 31 dans WindowManagerPolicy) est au-dessus de la barre
+ * d'état (couche ~18) et de la barre de navigation (24). Ce service donne à l'appli le droit
+ * d'ajouter ce type de fenêtre (app-op OP_CREATE_ACCESSIBILITY_OVERLAY) et permet de vérifier
+ * réellement l'ordre des couches et la visibilité de la barre d'état.
+ *
+ * FRAGILE-OS: si RedMagic OS change ce comportement, le service se contente d'informer
+ * IslandService (repli automatique sur TYPE_APPLICATION_OVERLAY placé sous la barre d'état).
+ */
+class IslandAccessibilityService : AccessibilityService() {
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        ensureFlags()
+        connected = true
+        instance = this
+        try {
+            Repository.init(applicationContext)
+            IslandService.onAccessibilityChanged()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun ensureFlags() {
+        try {
+            val info: AccessibilityServiceInfo = serviceInfo ?: return
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            serviceInfo = info
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Rien : l'appli ne lit pas le contenu des autres applis.
+    }
+
+    override fun onInterrupt() {}
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        connected = false
+        if (instance === this) instance = null
+        try {
+            IslandService.onAccessibilityChanged()
+        } catch (_: Throwable) {
+        }
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        connected = false
+        if (instance === this) instance = null
+        try {
+            IslandService.onAccessibilityChanged()
+        } catch (_: Throwable) {
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile var connected: Boolean = false
+            private set
+        @Volatile private var instance: IslandAccessibilityService? = null
+
+        fun componentName(ctx: Context): ComponentName =
+            ComponentName(ctx, IslandAccessibilityService::class.java)
+
+        /** Le service est-il coché dans Réglages → Accessibilité ? (lecture de Settings.Secure) */
+        fun isEnabledInSettings(ctx: Context): Boolean {
+            return try {
+                val enabled = Settings.Secure.getInt(ctx.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+                if (!enabled) return false
+                val flat = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+                val cls = IslandAccessibilityService::class.java.name
+                flat.split(':').any { part ->
+                    val cn = ComponentName.unflattenFromString(part) ?: return@any false
+                    cn.packageName == ctx.packageName && (cn.className == cls || cn.className == cls.removePrefix(ctx.packageName + "."))
+                }
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * Lit la liste réelle des fenêtres de l'écran par défaut.
+         * Accessibilité : la liste est triée par couche décroissante et getLayer() donne la couche
+         * (plus grand = au-dessus). On repère la fenêtre de la barre d'état (TYPE_SYSTEM, bande en
+         * haut, visible) et notre fenêtre d'île (titre « RedMagicIsland »).
+         */
+        fun probeWindows(): WindowProbe {
+            val svc = instance
+            if (svc == null || !connected) {
+                return WindowProbe(false, false, null, null, "service d'accessibilité non connecté")
+            }
+            val wins: List<AccessibilityWindowInfo> = try {
+                svc.windows ?: emptyList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (wins.isEmpty()) {
+                return WindowProbe(false, true, null, null, "fenêtres d'accessibilité : liste vide")
+            }
+            val dm = svc.resources.displayMetrics
+            val screenW = dm.widthPixels
+            val screenH = dm.heightPixels
+            var statusVisible = false
+            var statusLayer: Int? = null
+            var islandLayer: Int? = null
+            val raw = StringBuilder()
+            for (w in wins) {
+                val r = Rect()
+                try {
+                    w.getBoundsInScreen(r)
+                } catch (_: Throwable) {
+                    continue
+                }
+                val title = try { w.title?.toString() ?: "" } catch (_: Throwable) { "" }
+                val layer = try { w.layer } catch (_: Throwable) { -1 }
+                raw.append("#").append(w.type).append(" '").append(title).append("' ")
+                    .append(r.width()).append("x").append(r.height()).append("@").append(r.top)
+                    .append(" L=").append(layer).append("; ")
+                // getWindows() ne liste que les fenêtres avec lesquelles un utilisateur peut interagir :
+                // une fenêtre de barre d'état listée ici est donc réellement affichée.
+                if (w.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                    r.top <= 2 && r.width() >= screenW * 3 / 4 && r.height() in 1..(screenH / 4)
+                ) {
+                    statusVisible = true
+                    statusLayer = layer
+                }
+                if (title == "RedMagicIsland") islandLayer = layer
+            }
+            return WindowProbe(
+                statusBarWindowVisible = statusVisible,
+                listAvailable = true,
+                statusBarLayer = statusLayer,
+                islandLayer = islandLayer,
+                source = "fenêtres d'accessibilité (${wins.size})",
+                raw = raw.toString(),
+            )
+        }
+    }
+}

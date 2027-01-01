@@ -12,12 +12,22 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.hugo.redmagicisland.service.IslandAccessibilityService
 
 /** Ouvre les bons écrans de réglage, avec repli générique si un écran n'existe pas sur la ROM. */
 object SystemActions {
 
     const val ADB_IMMERSIVE = "adb shell pm grant com.hugo.redmagicisland android.permission.WRITE_SECURE_SETTINGS"
     const val ADB_OVERLAY = "adb shell appops set com.hugo.redmagicisland SYSTEM_ALERT_WINDOW allow"
+
+    /**
+     * Active le service d'accessibilité de l'appli (fenêtres TYPE_ACCESSIBILITY_OVERLAY au-dessus de
+     * la barre d'état). ACCESS_RESTRICTED_SETTINGS lève le blocage Android 13+ des applis installées hors store.
+     */
+    const val ADB_ACCESSIBILITY =
+        "adb shell appops set com.hugo.redmagicisland ACCESS_RESTRICTED_SETTINGS allow\n" +
+            "adb shell settings put secure enabled_accessibility_services com.hugo.redmagicisland/com.hugo.redmagicisland.service.IslandAccessibilityService\n" +
+            "adb shell settings put secure accessibility_enabled 1"
 
     fun hasOverlay(ctx: Context): Boolean = try {
         Settings.canDrawOverlays(ctx)
@@ -33,6 +43,16 @@ object SystemActions {
 
     fun hasBluetoothConnect(ctx: Context): Boolean =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    fun hasAccessibilityEnabled(ctx: Context): Boolean = IslandAccessibilityService.isEnabledInSettings(ctx)
+
+    fun openAccessibilitySettings(ctx: Context) {
+        launch(
+            ctx,
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            listOf(Intent(Settings.ACTION_SETTINGS), appDetailsIntent(ctx)),
+        )
+    }
 
     fun hasPostNotifications(ctx: Context): Boolean = try {
         NotificationManagerCompat.from(ctx).areNotificationsEnabled()
@@ -118,16 +138,20 @@ object SystemActions {
             } catch (_: Throwable) {
             }
         }
+        // Repli : écran des applications du système, puis infos de l'appli.
         if (launch(ctx, Intent(Settings.ACTION_APPLICATION_SETTINGS), listOf(appDetailsIntent(ctx)))) return true
         return false
     }
+
+    // ------------------------------------------------------------------ mode immersif (barre d'état masquée)
 
     /** Applique policy_control = immersive.status=* (SystemUI masque la barre d'état). Demande WRITE_SECURE_SETTINGS. */
     fun applyImmersive(ctx: Context): String {
         if (!hasWriteSecure(ctx)) return "Permission WRITE_SECURE_SETTINGS manquante : lance la commande adb affichée plus haut."
         return try {
             val ok = Settings.Global.putString(ctx.contentResolver, "policy_control", "immersive.status=*")
-            if (ok) "Mode immersif appliqué : la barre d'état est masquée." else "Le système a refusé l'écriture du réglage."
+            if (ok) "Réglage policy_control écrit. Vérifie « Preuve d'affichage » dans Diagnostic : sur REDMAGICOS cette valeur est ignorée et la barre reste visible. L'affichage au-dessus de la barre passe par le service d'accessibilité."
+            else "Le système a refusé l'écriture du réglage."
         } catch (t: Throwable) {
             "Impossible d'appliquer le mode immersif : ${t.javaClass.simpleName}"
         }
@@ -143,6 +167,8 @@ object SystemActions {
             "Impossible de restaurer la barre d'état : ${t.javaClass.simpleName}"
         }
     }
+
+    // ------------------------------------------------------------------ infos appareil (pour COMPATIBILITE.md / diagnostic)
 
     private fun prop(key: String): String? = try {
         val cls = Class.forName("android.os.SystemProperties")
