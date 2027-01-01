@@ -38,6 +38,7 @@ import com.hugo.redmagicisland.R
 import com.hugo.redmagicisland.core.ActiveNotification
 import com.hugo.redmagicisland.core.DisplayProof
 import com.hugo.redmagicisland.core.IslandArrangement
+import com.hugo.redmagicisland.core.IslandDisplayMode
 import com.hugo.redmagicisland.core.IslandState
 import com.hugo.redmagicisland.core.IslandTheme
 import com.hugo.redmagicisland.core.IslandWindowType
@@ -239,7 +240,9 @@ class IslandService : Service(), IslandView.Host {
                 lastRemoveError = lastRemoveError,
                 maskLayer = probe.maskLayer,
                 maskAboveStatusBar = null,
-                singleIconRow = "non vérifié (service arrêté : aucun masque posé)",
+                singleIconRow = if (Prefs.displayMode == IslandDisplayMode.IPHONE)
+                    "mode Île iPhone : pas de masque (barre réelle visible à gauche et à droite)"
+                else "non vérifié (service arrêté : aucun masque posé)",
                 fullscreenDetected = probe.fullscreenLikely,
             )
         }
@@ -307,6 +310,10 @@ class IslandService : Service(), IslandView.Host {
     private var curRimDp: Float = 1.1f
     private var curHaptic: Boolean = true
     private var curAutoHideFullscreen: Boolean = true
+    private var curDisplayMode: IslandDisplayMode = IslandDisplayMode.IPHONE
+    private var curNotifsInIsland: Boolean = false
+    /** Activités masquées par un glissement horizontal (elles reviennent si elles sont republiées). */
+    private val hiddenActivityIds = HashSet<String>()
 
     // Masquage automatique en plein écran.
     private var autoHiddenFullscreen = false
@@ -326,6 +333,8 @@ class IslandService : Service(), IslandView.Host {
             curRimDp = Prefs.rimThicknessDp
             curHaptic = Prefs.hapticEnabled
             curAutoHideFullscreen = Prefs.autoHideFullscreen
+            curDisplayMode = Prefs.displayMode
+            curNotifsInIsland = Prefs.notificationsInIsland
         } catch (_: Throwable) {
         }
     }
@@ -542,12 +551,11 @@ class IslandService : Service(), IslandView.Host {
         // on ne retient que la preuve positive (> 0). La visibilité réelle vient de la sonde des fenêtres.
         if (visibleStatusTop > 0) statusBarVisibleHint = true
         applyTopY()
-        view?.expandedWidthPx = (screenW - dp(22f)).toFloat()
         view?.screenWidthPx = screenW.toFloat()
         updateMaskWindow()
     }
 
-    private fun collapsedHeightPx(): Int = dp(31f * curSizeScale).coerceAtLeast(1)
+    private fun collapsedHeightPx(): Int = dp(34f * curSizeScale).coerceAtLeast(1)
 
     /**
      * Position de la fenêtre de l'île : la forme (capsule) commence à [shapeTopPx] ; la fenêtre
@@ -651,7 +659,7 @@ class IslandService : Service(), IslandView.Host {
             //    Ajouté dès que la hauteur de barre est connue, SANS dépendre de la sonde des fenêtres :
             //    au premier instant la liste d'accessibilité peut être vide ou les insets d'un Service à 0,
             //    ce qui sautait le masque en v1.0.2 (barre d'état restée visible).
-            if (overStatus && statusBarHeightPx > 0) {
+            if (overStatus && curDisplayMode == IslandDisplayMode.BLACK_BAR && statusBarHeightPx > 0) {
                 val mv = StatusBarMaskView(ctx)
                 // Signale le masque à l'accessibilité pour que sa couche réelle soit lisible par la sonde
                 // de diagnostic (sans cela, Android ne liste pas cette fenêtre non tactile).
@@ -718,12 +726,12 @@ class IslandService : Service(), IslandView.Host {
             val v = IslandView(ctx)
             v.host = this
             v.blurEnabled = false
-            v.expandedWidthPx = (screenW - dp(22f)).toFloat()
             v.screenWidthPx = screenW.toFloat()
             v.theme = curTheme
-            v.arrangement = curArrangement
+            v.displayMode = curDisplayMode
             v.sizeScale = curSizeScale
             v.rimThicknessDp = curRimDp
+            v.activities = Repository.activities.value.filter { it.id !in hiddenActivityIds }
             v.notifications = Repository.notifications.value
             v.secondSwapped = false
             val p = WindowManager.LayoutParams(
@@ -746,6 +754,7 @@ class IslandService : Service(), IslandView.Host {
 
             v.snapshot = Repository.snapshot.value
             v.media = Repository.media.value
+            v.activities = Repository.activities.value.filter { it.id !in hiddenActivityIds }
             v.setState(IslandState.COLLAPSED, animate = false)
             scheduleVerification()
             OverlayLog.i("attemptAddWindows OK : type=${OverlayLog.typeName(paramsType)} hôte=$hostLabel ${OverlayLog.wmLabel(w)}")
@@ -1050,7 +1059,9 @@ class IslandService : Service(), IslandView.Host {
 
         val maskAttached = maskView != null
         val maskAbove = maskAboveStatusBar(probe.maskLayer, probe.statusBarLayer, maskAttached)
-        val singleRow = singleIconRowVerdict(maskAbove, maskAttached)
+        val singleRow = if (curDisplayMode == IslandDisplayMode.IPHONE)
+            "mode Île iPhone : pas de masque, fond transparent autour de la pilule (barre réelle visible à gauche et à droite)"
+        else singleIconRowVerdict(maskAbove, maskAttached)
 
         displayProof = DisplayProof(
             windowType = verdict.typeLabel,
@@ -1139,18 +1150,14 @@ class IslandService : Service(), IslandView.Host {
         setOutsideActive(expansion > 0.05f)
     }
 
-    override fun onTap() {
+    override fun onExpandActivity(index: Int) {
         val v = view ?: return
         cancelAutoPop()
-        if (v.state == IslandState.COLLAPSED) {
-            val target = LayoutPolicy.tapTarget(curArrangement, Repository.media.value.active, Repository.notifications.value.size)
-            v.setState(target, animate = true)
-            v.refreshData()
-            haptic(expand = true)
-        } else {
-            v.setState(IslandState.COLLAPSED, animate = true)
-            haptic(expand = false)
-        }
+        val target = v.activityAt(index) ?: return
+        if (v.primaryActivity()?.id != target.id) v.swapActivities()
+        v.setState(IslandState.MEDIA, animate = true)
+        v.refreshData()
+        haptic(expand = true)
     }
 
     override fun onCollapse() {
@@ -1162,20 +1169,59 @@ class IslandService : Service(), IslandView.Host {
         }
     }
 
-    override fun onCommand(cmd: MediaCommand, seekFraction: Float?) {
+    override fun onOpenActivity(index: Int) {
+        val v = view ?: return
+        val act = v.activityAt(index) ?: return
         cancelAutoPop()
-        Repository.mediaCommand(cmd, seekFraction)
-        view?.refreshData()
+        if (Prefs.demoMode) {
+            v.setState(IslandState.COLLAPSED, animate = true)
+            return
+        }
+        val pi = act.contentIntent
+        if (pi != null) {
+            try {
+                pi.send()
+            } catch (t: Throwable) {
+                // FRAGILE-OS: PendingIntent devenue invalide (appli désinstallée, activité terminée).
+                OverlayLog.w("ouverture activité '${act.id}' échouée : ${t.javaClass.simpleName}: ${t.message}")
+                launchPackage(act.packageName)
+            }
+        } else {
+            launchPackage(act.packageName)
+        }
+        v.setState(IslandState.COLLAPSED, animate = true)
+        haptic(expand = false)
     }
 
-    override fun onSwitchView() {
+    private fun launchPackage(pkg: String) {
+        if (pkg.isBlank()) return
+        try {
+            val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+        } catch (_: Throwable) {
+            // FRAGILE-OS: lancement refusé par le système ; l'île reste utilisable.
+        }
+    }
+
+    override fun onActivityAction(activityIndex: Int, actionIndex: Int) {
+        val v = view ?: return
+        val act = v.activityAt(activityIndex) ?: return
+        cancelAutoPop()
+        val title = act.actions.getOrNull(actionIndex)?.title?.lowercase().orEmpty()
+        Repository.performActivityAction(act, actionIndex)
+        val ending = title.contains("arrêt") || title.contains("arret") || title.contains("stop") ||
+            title.contains("raccroch") || title.contains("end") || title.contains("hang") || title.contains("ferm")
+        if (ending) v.setState(IslandState.COLLAPSED, animate = true)
+        v.refreshData()
+        haptic(expand = false)
+    }
+
+    override fun onMediaCommand(cmd: MediaCommand, seekFraction: Float?) {
         val v = view ?: return
         cancelAutoPop()
-        val target = LayoutPolicy.switchViewTarget(v.state, Repository.media.value.active, Repository.notifications.value.size)
-        if (target != v.state) {
-            v.setState(target, animate = true)
-            v.refreshData()
-        }
+        Repository.mediaCommand(cmd, seekFraction)
+        v.refreshData()
     }
 
     override fun onSwitchActivity() {
@@ -1183,19 +1229,17 @@ class IslandService : Service(), IslandView.Host {
         if (!v.hasSecondIsland()) return
         cancelAutoPop()
         v.swapActivities()
-        if (v.state != IslandState.COLLAPSED) v.setState(v.primaryState(), animate = true)
         v.refreshData()
-        haptic(expand = v.state != IslandState.COLLAPSED)
+        haptic(expand = false)
     }
 
-    override fun onCircleTap() {
+    override fun onHideActivity(index: Int) {
         val v = view ?: return
-        if (!v.hasSecondIsland()) return
-        cancelAutoPop()
-        v.swapActivities()
-        v.setState(v.primaryState(), animate = true)
-        v.refreshData()
-        haptic(expand = true)
+        val act = v.activityAt(index) ?: return
+        hiddenActivityIds.add(act.id)
+        if (v.state != IslandState.COLLAPSED) v.setState(IslandState.COLLAPSED, animate = true)
+        v.activities = Repository.activities.value.filter { it.id !in hiddenActivityIds }
+        haptic(expand = false)
     }
 
     override fun onNotificationAction(key: String, actionIndex: Int) {
@@ -1223,12 +1267,17 @@ class IslandService : Service(), IslandView.Host {
     private fun onDataChanged() {
         val v = view
         val notifs = Repository.notifications.value
+        val acts = Repository.activities.value
+        hiddenActivityIds.retainAll(acts.map { it.id }.toSet())
+        val visibleActs = acts.filter { it.id !in hiddenActivityIds }
         if (v != null) {
             v.snapshot = Repository.snapshot.value
             v.media = Repository.media.value
             v.notifications = notifs
-            v.refreshData()
+            v.activities = visibleActs
             if (v.state == IslandState.NOTIFICATION && notifs.isEmpty()) v.setState(IslandState.COLLAPSED, animate = true)
+            if (v.state == IslandState.MEDIA && v.primaryActivity() == null) v.setState(IslandState.COLLAPSED, animate = true)
+            v.refreshData()
         }
         maskView?.let {
             it.snapshot = Repository.snapshot.value
@@ -1237,7 +1286,7 @@ class IslandService : Service(), IslandView.Host {
         val token = Repository.newNotificationToken
         if (token != lastNewNotifToken) {
             lastNewNotifToken = token
-            maybeAutoPop(notifs)
+            if (curNotifsInIsland) maybeAutoPop(notifs)
         }
         scheduleFullscreenCheck(400L)
     }
@@ -1246,13 +1295,29 @@ class IslandService : Service(), IslandView.Host {
 
     /** Applique immédiatement les réglages modifiés dans l'écran Réglages (aperçu en direct). */
     private fun applyStyleChanged() {
+        val prevMode = curDisplayMode
         reloadPrefs()
+        try {
+            IslandNotificationsListener.onPrefsChanged()
+        } catch (_: Throwable) {
+        }
         val v = view
+        if (prevMode != curDisplayMode && v != null) {
+            // Le mode change la présence du masque : on recrée proprement les fenêtres.
+            hideOverlay()
+            updateMetrics()
+            if (Prefs.islandEnabled && shouldShow()) showOverlay()
+            updateDisplayProof()
+            Repository.runDiagnostics()
+            return
+        }
         if (v != null) {
             v.theme = curTheme
-            v.arrangement = curArrangement
+            v.displayMode = curDisplayMode
             v.sizeScale = curSizeScale
             v.rimThicknessDp = curRimDp
+            v.activities = Repository.activities.value.filter { it.id !in hiddenActivityIds }
+            v.notifications = Repository.notifications.value
         }
         updateMetrics()
         v?.relayout()
@@ -1329,6 +1394,7 @@ class IslandService : Service(), IslandView.Host {
     /** Une nouvelle notification vient d'arriver : l'île s'étire seule quelques secondes puis se replie. */
     private fun maybeAutoPop(notifs: List<ActiveNotification>) {
         val v = view ?: return
+        if (!curNotifsInIsland) return
         if (notifs.isEmpty() || autoHiddenFullscreen || !shouldShow()) return
         if (v.state != IslandState.COLLAPSED) return
         v.setState(IslandState.NOTIFICATION, animate = true)
@@ -1371,7 +1437,7 @@ class IslandService : Service(), IslandView.Host {
     private fun nextTickDelay(): Long {
         val now = System.currentTimeMillis()
         val toMinute = 60_000L - (now % 60_000L) + 25L
-        val busy = (view?.isExpandedTarget == true) || Repository.media.value.playing
+        val busy = (view?.isExpandedTarget == true) || Repository.media.value.playing || Repository.activities.value.isNotEmpty()
         return if (busy) minOf(1000L, toMinute) else toMinute
     }
 

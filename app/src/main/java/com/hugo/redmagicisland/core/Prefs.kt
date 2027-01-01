@@ -18,6 +18,10 @@ object Prefs {
     private const val K_RIM = "rim_thickness_dp"
     private const val K_HAPTIC = "haptic_enabled"
     private const val K_AUTOHIDE_FS = "autohide_fullscreen"
+    private const val K_DISPLAY_MODE = "display_mode_v12"
+    private const val K_NOTIF_IN_ISLAND = "notifications_in_island"
+    private const val K_BLOCKED_APPS = "blocked_activity_apps"
+    private const val K_SEEN_APPS = "seen_activity_apps"
 
     private var sp: SharedPreferences? = null
 
@@ -55,6 +59,7 @@ object Prefs {
         }
         set(v) { p().edit().putString(K_THEME, v.name).commit() }
 
+    /** Conservé pour compatibilité des anciennes préférences ; remplacé par [displayMode] en v1.2.0. */
     var arrangement: IslandArrangement
         get() = try {
             IslandArrangement.valueOf(p().getString(K_ARRANGEMENT, IslandArrangement.INTEGRATED_BAR.name) ?: IslandArrangement.INTEGRATED_BAR.name)
@@ -62,6 +67,46 @@ object Prefs {
             IslandArrangement.INTEGRATED_BAR
         }
         set(v) { p().edit().putString(K_ARRANGEMENT, v.name).commit() }
+
+    /** Mode d'affichage v1.2.0 : « Île iPhone » par défaut (pilule seule, fond transparent autour). */
+    var displayMode: IslandDisplayMode
+        get() = try {
+            IslandDisplayMode.valueOf(p().getString(K_DISPLAY_MODE, IslandDisplayMode.IPHONE.name) ?: IslandDisplayMode.IPHONE.name)
+        } catch (_: Throwable) {
+            IslandDisplayMode.IPHONE
+        }
+        set(v) { p().edit().putString(K_DISPLAY_MODE, v.name).commit() }
+
+    /** Option : les notifications normales s'affichent aussi dans l'île (désactivé par défaut, comme sur iPhone). */
+    var notificationsInIsland: Boolean
+        get() = p().getBoolean(K_NOTIF_IN_ISLAND, false)
+        set(v) { p().edit().putBoolean(K_NOTIF_IN_ISLAND, v).commit() }
+
+    /** Applis dont les activités sont ignorées dans l'île (réglage par appli). */
+    var blockedActivityApps: Set<String>
+        get() = p().getStringSet(K_BLOCKED_APPS, emptySet())?.toSet() ?: emptySet()
+        set(v) { p().edit().putStringSet(K_BLOCKED_APPS, v).commit() }
+
+    /** Applis déjà vues avec une activité, format « package|Nom » (liste de réglages par appli). */
+    var seenActivityApps: Set<String>
+        get() = p().getStringSet(K_SEEN_APPS, emptySet())?.toSet() ?: emptySet()
+        set(v) { p().edit().putStringSet(K_SEEN_APPS, v).apply() }
+
+    fun rememberActivityApp(pkg: String, label: String) {
+        if (pkg.isBlank()) return
+        val entry = "$pkg|${label.replace("|", " ").trim()}"
+        val cur = seenActivityApps
+        if (cur.none { it.substringBefore("|") == pkg }) {
+            seenActivityApps = cur + entry
+        }
+    }
+
+    fun isActivityAppAllowed(pkg: String): Boolean = pkg !in blockedActivityApps
+
+    fun setActivityAppAllowed(pkg: String, allowed: Boolean) {
+        val cur = blockedActivityApps
+        blockedActivityApps = if (allowed) cur - pkg else cur + pkg
+    }
 
     var islandSize: IslandSize
         get() = try {

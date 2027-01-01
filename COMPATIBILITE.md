@@ -1,4 +1,4 @@
-# Compatibilité — Red Magic Island 1.1.0
+# Compatibilité — Red Magic Island 1.2.0
 
 Guide pour Hugo et pour la prochaine IA qui devra adapter l'appli après une mise à jour de RedMagic OS.
 Chaque source de donnée est un module isolé (`app/src/main/java/com/hugo/redmagicisland/data/Modules.kt`).
@@ -9,12 +9,12 @@ Les points sensibles sont marqués `// FRAGILE-OS:` dans le code (`grep -rn "FRA
 | Élément | Valeur |
 |---|---|
 | Package | `com.hugo.redmagicisland` (stable, ne jamais changer) |
-| versionCode / versionName | 5 / 1.1.0 |
+| versionCode / versionName | 6 / 1.2.0 |
 | minSdk / compileSdk / targetSdk | 31 / 36 / 36 |
 | Kotlin / AGP / Gradle | 2.2.20 / 8.13.2 / 8.14.3 |
 | Compose | BOM 2025.12.01, activity-compose 1.11.0, lifecycle-runtime-compose 2.9.4 |
 | Keystore | `keystore/red-magic-island.jks`, alias `redmagicisland`, SHA-256 `f497bdae8dcf4540f9f9f09ce513ea91974aacdf614d539105090f4b80a36402` |
-| Testé sur | Compilation SDK 36, **47 tests unitaires JUnit** (dont 18 `DisplayPolicyTest`, 7 `StyleLayoutTest`, 22 `IslandScreenshotTest` y compris contrôles pixels opacité), rendu JVM Robolectric (SDK 35, 1216×760 @ 520 dpi, 27 captures dans `docs/captures/v1.1.0/`), **émulateur AOSP Android 16 x86_64 1216×2688 @ 520 dpi** (capsule, carte média, carte notification réelles OK ; couche du masque non listée par l'accessibilité AOSP), lint (0 erreur) et `assembleRelease` signé — **pas sur le RedMagic 11 Pro réel** (rendu GPU AGSL « Verre », ordre des couches sur REDMAGICOS, plein écran RedMagic et haptique réelle à confirmer) |
+| Testé sur | Compilation SDK 36, **64 tests unitaires JUnit** (9 `ActivityLayoutTest`, 5 `V12DefaultsTest`, 7 `IslandScreenshotTest` — 23 captures + contrôles pixels transparence/opacité/géométrie, 18 `DisplayPolicyTest`, 7 `StyleLayoutTest`, 7 `FormatTest`, 7 `AlertPolicyTest`, 4 `RepositoryAlertTest`), rendu JVM Robolectric (SDK 35, 1216×760 @ 520 dpi, 23 captures dans `docs/captures/v1.2.0/`), lint (0 erreur) et `assembleRelease` signé — **pas sur le RedMagic 11 Pro réel** (rendu GPU AGSL « Verre », ordre des couches sur REDMAGICOS, transparence réelle autour de la pilule, sources d'activités réelles, haptique à confirmer) |
 
 ### Téléphone de Hugo (relevé dans l'onglet Diagnostic de la v1.0.0)
 
@@ -30,6 +30,36 @@ ro.product.model              = NX809J
 ro.build.fingerprint          = REDMAGIC/NX809J-EEA/NX809J:16/BQ2A.250705.001-BP2A.250605.031.A3/20261030.212029:user/release-keys
 Écran                         = 1216 × 2688 px, 520 dpi
 ```
+
+## Nouveautés v1.2.0 — Île iPhone (transparence autour), Live Activities, gestes
+
+Version **1.2.0 / versionCode 6**, même package, même keystore, même signature `f497bdae…a36402`.
+
+### Ce qui change
+
+- **Mode par défaut « Île iPhone »** (`IslandDisplayMode.IPHONE`) : seule la pilule / la carte est noire opaque `#000000`. `StatusBarMaskView` n'est **pas ajoutée** ; la vue `IslandView` est transparente hors de la forme (l'appli en dessous et la vraie barre d'état restent visibles à gauche/droite). Aucune bande noire pleine largeur. Option `BLACK_BAR` conservée : masque opaque pleine largeur + heure à gauche + signal/Wi-Fi/batterie à droite (plus d'icônes inventées).
+- **Activités (`core/Activities.kt`)** : `ActivityKind` MUSIC / TIMER / NAVIGATION / CALL / RECORDING / HOTSPOT / GENERIC ; `LiveActivity` (id, kind, appLabel, packageName, title, subtitle, text, compactText, glyph, art, accent, playing, canPrev/canNext, durationMs, positionBaseMs/SetAt, timerCountDown, timerEndElapsedMs, timerRunning, frozenRemainingMs, progress, contentIntent, actions, startWallMs) ; `mediaProgress()`, `mediaElapsedMs()`, `timerMs()`, `trailingText()`, `animates()` ; `formatDuration()` (mm:ss ou h:mm:ss), `formatEta()` (« 12 min », « 1h05 ») ; `ActivityClassifier.kindFor()` (catégorie CALL/NAVIGATION/STOPWATCH/ALARM/TRANSPORT, package téléphone/clock/maps/recorder/tether, libellés, chronomètre, progression) et `order()` (appels → navigation → musique → minuteur → enregistrement → partage → générique, puis plus récent).
+- **Extraction (`IslandNotificationsListener`)** : notification permanente → `LiveActivity` (actions `Notification.Action` → `ActivityAction`, `contentIntent`, chrono via `EXTRA_CHRONOMETER`/`when`, barre de progression, texte long) ; session média → `LiveActivity` MUSIC ; notifications normales conservées pour l'option legacy. Les applis vues sont mémorisées (`Prefs.rememberActivityApp`) et filtrées par `Prefs.isActivityAppAllowed`. Les statuts des sources sont publiés dans `Repository.activityStatus` (affiché dans Diagnostic → « Activités en cours »).
+- **Rendu / gestes (`IslandView`, réécrit)** : pilule compacte **120 × 34 dp** (pochette/glyphe à gauche, zone centrale noire, onde animée / compte à rebours / durée / ETA à droite) ; cercle minimal **34 dp** détaché (écart 8 dp) pour une seconde activité ; carte **350 dp** centrée (marge 12 dp) avec hauteurs par type (musique 148, minuteur/nav 118, appel 94, enregistrement 100, partage 92, note 88–136 dp, coins 44 dp max, liseré ~14 % blanc) ; cartes dédiées (musique avec seek glissable, minuteur, navigation, appel avec 3 boutons ronds sans libellé, enregistrement, partage, générique, notification legacy) ; glyphes Canvas maison (dont combiné Material) ; aperçu `previewMode`/`previewState`/`previewExpansion` ; `screenWidthPx`, `displayMode`, `activities`, `secondSwapped`, `primaryActivity()`/`secondaryActivity()`/`activityAt()`/`hasSecondIsland()`/`swapActivities()`/`selectPrimaryById()` ; `Host` : `onIslandGeometry`, `onExpandActivity(index)`, `onCollapse`, `onOpenActivity(index)`, `onActivityAction(activityIndex, actionIndex)`, `onMediaCommand`, `onSwitchActivity`, `onHideActivity(index)`, `onNotificationAction`. Gestes : appui long 380 ms = déplier (cercle → échange puis déplie), appui simple = ouvrir l'appli liée, glissement horizontal = échanger (2 activités) ou masquer (activité seule), glissement vers le haut = replier, appui hors carte = replier.
+- **Service (`IslandService`)** : `curDisplayMode`, `curNotifsInIsland`, `hiddenActivityIds` ; masque ajouté uniquement si `curDisplayMode == BLACK_BAR` ; `applyStyleChanged()` recrée les fenêtres si le mode change et prévient `IslandNotificationsListener.onPrefsChanged()` ; `onDataChanged()` publie les activités ; `maybeAutoPop()` (notifications legacy) gardé par `notificationsInIsland` ; `nextTickDelay()` 1 Hz seulement si activité ou dépliée ; `onOpenActivity()` envoie le `PendingIntent` ou lance le package ; `onActivityAction()` appelle `Repository.performActivityAction` et replie si l'action termine l'activité ; preuve d'affichage adaptée au mode (message honnête « mode Île iPhone : pas de masque »).
+- **Préférences** : `displayMode` (défaut `IPHONE`, clé `display_mode_v12`), `notificationsInIsland` (défaut `false`), `blockedActivityApps`, `seenActivityApps` + helpers. `arrangement` conservé pour compatibilité.
+- **Démo (`DemoData`)** : `DemoScenario` (MUSIC, MUSIC_TIMER, TIMER, NAVIGATION, CALL, RECORDING, HOTSPOT, NOTES), `selectScenario()`, `activities(ctx)`, `previewActivities(ctx, scénario)` pour les aperçus, `performAction()` (pause/reprise/arrêt/raccrochage simulés), `Repository.performActivityAction()`.
+- **Diagnostic** : `DisplayProof` inchangé ; `singleIconRow` affiche « mode Île iPhone : pas de masque (barre réelle visible à gauche et à droite) » quand le mode est IPHONE. Carte « Activités en cours » dans l'onglet Diagnostic.
+
+### Tests et limites (v1.2.0)
+
+- `testDebugUnitTest` : **64 tests OK** (liste dans le tableau ci-dessus). Captures dans `docs/captures/v1.2.0/` (22 états + 1 comparaison v1.1.0 → v1.2.0).
+- **Pas testé sur le vrai RedMagic 11 Pro** : transparence réelle autour de la pilule au-dessus d'autres applis, ordre des couches, rendu GPU AGSL « Verre », haptique, gestes au doigt, et surtout **sources réelles d'activités** (toutes les applis ne publient pas de notification permanente ; les applis iPhone-only de la vidéo n'existent pas sur Android).
+- **Limite connue** : en mode Île iPhone, la barre d'état réelle à gauche/droite reste celle de l'appli en dessous (pas de transparence globale de la barre système sans root/Shizuku). C'est le comportement voulu, comme sur iPhone.
+
+### Vérifications à faire sur le téléphone (v1.2.0)
+
+1. Sur l'écran d'accueil et sur une appli claire : seule la pilule noire est visible, le fond reste intact autour, la barre réelle (heure, batterie) reste visible à gauche/droite.
+2. Mode démo (Accueil) : les 8 scénarios ; appui long = déplier ; appui simple = ouvrir/replier en démo ; glissement horizontal = échanger (Musique + minuteur) ou masquer ; glissement vers le haut ou appui dehors = replier ; boutons Pause/Arrêter/Raccrocher/Fermer.
+3. Vraies applis : Spotify (pilule pochette + onde, carte complète), minuteur, Maps/Waze, appel, enregistreur, partage de connexion, note permanente.
+4. Notification normale : ne doit pas ouvrir l'île par défaut ; l'option « Afficher les notifications normales dans l'île » rétablit l'ancien comportement.
+5. Réglages : passage Île iPhone ↔ Barre noire intégrée (masque pleine largeur avec heure/batterie façon iPhone), thèmes Verre/Néon, liste « Applis autorisées dans l'île ».
+6. Diagnostic → « Activités en cours » : envoyer les lignes à Freebuff si une source réelle manque.
 
 ## Nouveautés v1.1.0 — refonte Apple, thèmes, arrangements, réglages
 

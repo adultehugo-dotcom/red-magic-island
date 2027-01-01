@@ -2,6 +2,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Capsule de verre liquide -->
     <path android:pathData="M54,36m-0,0a22,22 0,1 1,44 0v4a22,22 0,1 1,-44 0z"
         android:fillColor="#1E2A44" />
     <path android:pathData="M34,58h40a9,9 0,0 1,0 18h-40a9,9 0,0 1,0 -18z"

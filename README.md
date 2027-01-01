@@ -1,12 +1,25 @@
 # Red Magic Island
 
-Dynamic Island **noire opaque façon Apple** (thème par défaut) pour le **Nubia RedMagic 11 Pro** de Hugo (RedMagic OS, Android 16), avec **3 thèmes**, **4 arrangements**, cartes média et notification, et réglages en direct.
+Dynamic Island **façon iPhone** pour le **Nubia RedMagic 11 Pro** de Hugo (RedMagic OS, Android 16) : pilule **noire seule** avec le fond de l'appli visible autour, **Live Activities** (musique, minuteur, navigation, appel, enregistrement, partage, activité tierce), deux activités (pilule + cercle), gestes, 3 thèmes, mode « Barre noire intégrée » en option, et réglages en direct.
 Application Android native en Kotlin (overlay système + Compose pour les réglages), minSdk 31, targetSdk 36.
 
 [![Release](https://img.shields.io/github/v/release/adultehugo-dotcom/red-magic-island)](https://github.com/adultehugo-dotcom/red-magic-island/releases/latest)
 
+## Nouveauté v1.2.0 — Île iPhone (transparence autour), Live Activities, gestes
 
-## Nouveauté v1.1.0 — refonte Apple, thèmes, arrangements, réglages
+Version **1.2.0 (versionCode 6)**, même package `com.hugo.redmagicisland`, même keystore et même signature (`f497bdae…a36402`) : l'APK s'installe par-dessus la v1.1.0 sans perdre les réglages (thème, taille, liseré, haptique, plein écran). D'après la vidéo *Dynamic Island: How To Make It (Really) Useful In 2026* (Nikias Molina) et les règles Apple des Live Activities.
+
+- **Mode par défaut « Île iPhone »** : seule la pilule / la carte est **noire opaque `#000000`**. Plus de bande noire pleine largeur : le haut de l'écran reste celui de l'appli en dessous, et la vraie barre d'état (heure à gauche, batterie/réseau à droite) reste visible autour de la pilule, comme sur iPhone. **Aucune icône inventée** (plus de 144 Hz, débit, cloches ni batterie redessinée). L'option **« Barre noire intégrée »** (masque noir pleine largeur + rangée façon iPhone, sans icônes inventées) reste disponible dans Réglages.
+- **Activités (Live Activities)** : **Musique** (pochette + onde animée dans la pilule ; carte titre/artiste/progression glissable/précédent/lecture/suivant), **Minuteur/chrono** (compte à rebours ; Pause/Arrêter), **Navigation** (flèche + ETA ; instruction et progression), **Appel** (combiné + durée ; Muet/Haut-parleur/Raccrocher), **Enregistrement** (micro + onde ; durée, Arrêter), **Partage de connexion**, **activité tierce générique** (note, suivi…).
+- **Deux activités max** : pilule + **cercle détaché** à droite (ex. minuteur pendant la musique). **Appui long** (~0,4 s) pour déplier, **appui simple** pour ouvrir l'appli liée, **glissement horizontal** pour échanger (ou masquer une activité seule), **glissement vers le haut** ou appui hors carte pour replier.
+- **Notifications normales hors de l'île par défaut** (option « Afficher les notifications normales dans l'île » pour l'ancienne carte 4 s). Les **notifications permanentes** (auparavant ignorées) deviennent des activités.
+- **Réglages** : mode d'affichage, thème, taille, liseré, haptique, plein écran, notifications dans l'île, **Applis autorisées dans l'île** (applis vues avec une activité, activables/désactivables comme Réglages › Applis › Live Activities sur iPhone), aperçu en direct.
+- **Démo** : 8 scénarios (Musique, Musique + minuteur, Minuteur, Navigation, Appel, Enregistrement, Partage, Note tierce) avec boutons Pause/Arrêter/Raccrocher/Fermer simulés.
+- **Géométrie RedMagic 11 Pro** (1216×2688 px, 520 dpi, barre 107 px) : pilule **120 × 34 dp**, cercle **34 dp** (écart 8 dp), carte **350 dp** (marge 12 dp), hauteurs **88–148 dp** selon l'activité, coins continus, liseré fin (~14 % blanc).
+- **Performance** : onde ~30 i/s seulement si visible et lecture/enregistrement actif ; tick 1 Hz seulement si activité ou dépliée ; aucun rendu au repos ; aucun flou système.
+- **Diagnostic** : carte « Activités en cours » (statut des sources médias / notifications permanentes), Preuve d'affichage adaptée au mode.
+
+## Nouveauté v1.1.0 — refonte Apple, thèmes, arrangements, réglages (historique)
 
 Version **1.1.0 (versionCode 5)**, même package `com.hugo.redmagicisland`, même keystore et même signature (`f497bdae…a36402`) : l'APK s'installe par-dessus la v1.0.3 sans perdre les réglages.
 
@@ -93,7 +106,26 @@ Version **1.1.0 (versionCode 5)**, même package `com.hugo.redmagicisland`, mêm
 - **Plus de fausse alerte** : `service` et `overlay_attache` ne sont plus critiques et sont exclus par principe de la liste des modules cassés (`data/AlertPolicy.kt`). Aucune alerte quand l'île est désactivée ou en mode démo. Quand tout remarche, le bandeau disparaît et l'ancienne notification est annulée. Une vraie panne d'API d'un module critique qui marchait avant (notifications, service d'écoute…) déclenche toujours l'alerte.
 - **Interrupteur « Afficher l'île » fidèle** : il suit l'intention de Hugo. Si le système tue le service, l'interrupteur reste allumé, l'appli relance le service (« Démarrage… relance du service ») et affiche l'état réel. Relance aussi au démarrage (`BootReceiver`) et à l'ouverture de l'appli.
 
-## Ce que fait l'application
+## Ce que fait l'application (v1.2.0)
+
+| Élément | Ce qui s'affiche |
+|---|---|
+| **Pilule repliée** | 120 × 34 dp noire opaque `#000000`, seule sur le fond de l'appli. À gauche la pochette ou le glyphe de l'activité, au centre la zone caméra laissée noire, à droite l'info vivante (onde animée pour la musique/l'enregistrement, compte à rebours, durée d'appel, ETA, nombre d'appareils). Sans activité : simple pilule noire. |
+| **Deuxième activité** | Cercle noir détaché de 34 dp à droite de la pilule (sans deuxième activité : rien). Glissement horizontal sur une île pour échanger ; appui long sur le cercle pour déplier la seconde activité. |
+| **Carte élargie** | 350 dp de large, 88–148 dp de haut selon l'activité : musique (pochette, titre, artiste, progression glissable, précédent/lecture/suivant), minuteur (temps, Pause/Reprendre, Arrêter), navigation (instruction, ETA, progression), appel (initiales, nom, durée, Muet/Haut-parleur/Raccrocher), enregistrement (durée, onde, Arrêter), partage (titre, appareils), note tierce (icône, titre, texte, actions). |
+| **Gestes** | Appui simple sur pilule/cercle = ouvrir l'appli liée (en démo : replier) ; appui long = déplier ; glissement horizontal = échanger (2 activités) ou masquer (activité seule) ; glissement vers le haut ou appui hors carte = replier. Retour haptique léger (désactivable). |
+| **Notifications** | Normales : hors de l'île par défaut (option pour l'ancienne carte notification 4 s). Permanentes : converties en activité typée (minuteur, navigation, appel, enregistrement, partage, note…). |
+| **Barre noire intégrée (option)** | Masque noir opaque pleine largeur (hauteur exacte de la barre, 107 px sur le RedMagic 11 Pro) avec heure à gauche et signal/Wi-Fi/batterie à droite, façon iPhone ; l'île par-dessus. |
+| **Thèmes** | Noir Apple (défaut, noir opaque, liseré net), Verre (noir profond bleuté, AGSL réfraction de bord sans dispersion), Néon (corps noir, accents cyan/violet). |
+| **Réglages** | Mode d'affichage, thème, taille (Petite/Normale/Grande), liseré, haptique, masquage plein écran, notifications dans l'île, Applis autorisées dans l'île, aperçu en direct. |
+
+- L'île disparaît quand l'écran est éteint ou verrouillé, en plein écran (option), et se replace en rotation / changement de résolution.
+- La fenêtre de l'île a **exactement la taille de la forme** (+ 8 dp pour l'ombre) : elle ne bloque jamais les touches ailleurs (`FLAG_NOT_FOCUSABLE`, `FLAG_NOT_TOUCH_MODAL`, zone extérieure active seulement dépliée).
+- Notification persistante discrète : **Masquer / Afficher** et **Arrêter**.
+- **Auto-diagnostic** au démarrage, à chaque allumage d'écran et une fois par heure. Jamais de crash (modules isolés + `// FRAGILE-OS:`).
+- Mode démo : 8 scénarios d'activités avec données fictives (Rebel Yell – Billy Idol, minuteur 25:00, navigation, appel de Léa Martin, enregistrement, partage, note) + bouton « Simuler une alerte notification ».
+
+## Ce que faisait la v1.1.0 (historique)
 
 | État | Ce qui s'affiche |
 |---|---|
@@ -110,7 +142,29 @@ Version **1.1.0 (versionCode 5)**, même package `com.hugo.redmagicisland`, mêm
 - Écran **Réglages** Compose : autorisations, mode démo, **Apparence et disposition** (thème, arrangement, taille, liseré, haptique, plein écran) avec aperçu en direct ; onglet **Diagnostic** (modules, Preuve d'affichage, lignes masque/rangée unique) ; onglet **Aide**.
 - **Auto-diagnostic** au démarrage, à chaque allumage d'écran et une fois par heure. Jamais de crash (modules isolés + `// FRAGILE-OS:`).
 
-## Captures d'écran
+## Captures d'écran v1.2.0
+
+Toutes les captures **v1.2.0** (23 images) sont attachées à la release [`v1.2.0`](https://github.com/adultehugo-dotcom/red-magic-island/releases/tag/v1.2.0) (liste et méthode : [`docs/captures/LISEZMOI.md`](docs/captures/LISEZMOI.md)). Rendu JVM du vrai code (`IslandView`, `StatusBarMaskView`) à la taille réelle du RedMagic 11 Pro (1216 × 760 px, 520 dpi), sur fond clair avec texte blanc et fausse barre réelle (22:48, 5G, batterie) visible autour de la pilule en mode Île iPhone.
+
+| Île iPhone : pilule musique | Deux activités | Carte musique | Carte minuteur |
+|---|---|---|---|
+| ![Pilule musique](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/01-iphone-pilule-musique.jpg) | ![Deux activités](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/05-iphone-deux-activites.jpg) | ![Carte musique](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/07-iphone-carte-musique.jpg) | ![Carte minuteur](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/08-iphone-carte-minuteur.jpg) |
+
+| Carte navigation | Carte appel | Carte enregistrement | Carte partage | Carte note |
+|---|---|---|---|---|
+| ![Navigation](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/09-iphone-carte-navigation.jpg) | ![Appel](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/10-iphone-carte-appel.jpg) | ![Enregistrement](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/11-iphone-carte-enregistrement.jpg) | ![Partage](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/12-iphone-carte-partage.jpg) | ![Note](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/13-iphone-carte-note.jpg) |
+
+| Verre : carte musique | Néon : carte musique | Titre long (ellipse) | Barre noire (option) | Deux activités échangées |
+|---|---|---|---|---|
+| ![Verre](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/16-iphone-verre-carte-musique.jpg) | ![Néon](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/18-iphone-neon-carte-musique.jpg) | ![Titre long](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/19-iphone-carte-musique-titre-long.jpg) | ![Barre noire](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/22-barre-noire-carte-musique.jpg) | ![Échangé](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/06-iphone-deux-activites-echange.jpg) |
+
+Comparaison avant/après sur le même état musique : avant v1.1.0 (barre noire pleine largeur, icônes inventées) / après v1.2.0 (carte seule, fond réel visible autour) :
+
+![Avant v1.1.0 / après v1.2.0](https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.2.0/comparaison-avant-v1.1.0-apres-v1.2.0.jpg)
+
+**Limite honnête** : ces captures sont des rendus JVM (`shaderEnabled = false`), le shader AGSL « Verre » n'y est donc pas exécuté (repli Canvas opaque du même thème). Le comportement réel sur le RedMagic 11 Pro (transparence par-dessus d'autres applis, ordre des couches, sources réelles d'activités, haptique, gestes) reste à confirmer sur le téléphone.
+
+## Captures v1.1.0 (historique)
 
 Toutes les captures v1.1.0 sont attachées à la release [`v1.1.0`](https://github.com/adultehugo-dotcom/red-magic-island/releases/tag/v1.1.0) (liste et méthode : [`docs/captures/LISEZMOI.md`](docs/captures/LISEZMOI.md)). Chaque scène est un rendu JVM du vrai code (`IslandView`, `StatusBarMaskView`, `StatusRowPainter`, `LayoutPolicy`) à la taille réelle du RedMagic 11 Pro (1216 × 760 px, 520 dpi), posé sur un fond clair avec texte blanc **et** une fausse rangée fantôme de barre d'état dessous : si le masque laissait passer quelque chose, elle serait visible.
 
@@ -140,8 +194,8 @@ Comparaison avant/après sur le même état média (avant : capsule grise transl
 
 Même package `com.hugo.redmagicisland` et **même clé de signature** que la v1.0.0 : la mise à jour écrase l'ancienne version et garde les réglages.
 
-1. Sur le téléphone, ouvrir la release : <https://github.com/adultehugo-dotcom/red-magic-island/releases/latest> et télécharger `red-magic-island-1.1.0.apk`, puis l'installer.
-   Ou depuis le PC (téléphone branché) : `adb install -r -d red-magic-island-1.1.0.apk`.
+1. Sur le téléphone, ouvrir la release : <https://github.com/adultehugo-dotcom/red-magic-island/releases/latest> et télécharger `red-magic-island-1.2.0.apk`, puis l'installer.
+   Ou depuis le PC (téléphone branché) : `adb install -r -d red-magic-island-1.2.0.apk`.
 2. Ouvrir **Red Magic Island**. L'ancienne alerte de compatibilité disparaît dès le premier diagnostic (l'ancienne notification est annulée).
 3. **Activer le service d'accessibilité** (obligatoire pour l'affichage AU-DESSUS de la barre d'état) :
    - **Par le téléphone** : Paramètres → Accessibilité → **Red Magic Island** → activer.
@@ -207,7 +261,7 @@ adb shell appops set com.hugo.redmagicisland SYSTEM_ALERT_WINDOW allow
 
 ## Technique
 
-- **Langage** : Kotlin 2.2.20, AGP 8.13.2, Gradle 8.14.3, Compose BOM 2025.12.01, `minSdk 31`, `compileSdk = targetSdk = 36`, package `com.hugo.redmagicisland`, **versionCode 5 / versionName 1.1.0**.
+- **Langage** : Kotlin 2.2.20, AGP 8.13.2, Gradle 8.14.3, Compose BOM 2025.12.01, `minSdk 31`, `compileSdk = targetSdk = 36`, package `com.hugo.redmagicisland`, **versionCode 6 / versionName 1.2.0**.
 - **Fenêtres** : `IslandService` (foreground service `specialUse`) + un `OverlayHost` (Context + WindowManager) :
   - mode accessibilité : `TYPE_ACCESSIBILITY_OVERLAY` (île, masque, fenêtre de tap extérieur), avec le **Context et le WindowManager d'`IslandAccessibilityService`** (jeton d'accessibilité) ; `IslandService` ne crée, ne met à jour et ne retire aucune vue d'accessibilité avec son propre WindowManager ;
   - repli : `TYPE_APPLICATION_OVERLAY` placé sous la barre d'état, avec le WindowManager d'`IslandService` ;
@@ -216,12 +270,13 @@ adb shell appops set com.hugo.redmagicisland SYSTEM_ALERT_WINDOW allow
 - **Service d'accessibilité** : `IslandAccessibilityService`, config `res/xml/island_accessibility_service.xml` (`flagRetrieveInteractiveWindows`, `canRetrieveWindowContent`). Il ne lit aucun texte : `onAccessibilityEvent` ne traite que `TYPE_WINDOWS_CHANGED` / `TYPE_WINDOW_STATE_CHANGED` pour la détection du plein écran (`IslandService.onWindowsChanged()`, anti-rebond 350 ms). Il sert d'autorisation `OP_CREATE_ACCESSIBILITY_OVERLAY` et de sonde réelle des fenêtres (`AccessibilityService.getWindows()`, `AccessibilityWindowInfo.getLayer()`, titre, bornes).
 - **Preuve d'affichage** : `DisplayProof` (`core/Models.kt`), calculée par `IslandService.updateDisplayProof()` après ajout (500 ms et 1,4 s) et sur demande ; le verdict vient de `computeDisplayVerdict` (`core/DisplayPolicy.kt`). Elle déclenche le repli vérifié si `couche île ≤ couche barre d'état` alors que la barre est visible. Chaque preuve recalcule le diagnostic, et `IslandService.isIslandWindowVisibleNow()` vérifie la vue réelle (attachée, `isShown`, `windowVisibility == VISIBLE`, taille > 0).
 - **Rendu** : vue custom `IslandView` (Canvas accéléré matériel, `RenderNode`/hardware) avec 3 thèmes (`core/Style.kt` : `IslandTheme`, `IslandSpec` dans `overlay/IslandStyle.kt`) et 4 arrangements (`IslandArrangement`, `LayoutPolicy`). **Noir Apple** et **Néon** sont dessinés en Canvas pur (corps noir opaque, liseré dégradé, reflet, ombre, ellipse propre). **Verre** ajoute le **shader AGSL `RuntimeShader`** (`overlay/GlassShader.kt`, API 33+) via `RenderEffect.createRuntimeShaderEffect` : réfraction de bord **sans dispersion chromatique** (un seul `content.eval`), reflets et grain discrets ; API 31-32 ou shader refusé : repli Canvas opaque du même thème. **Pas de flou système** (il floute tout l'écran derrière une fenêtre d'overlay) : les uniformes sont posés puis le `RenderEffect` est recréé à chaque changement, car Android copie les uniformes à la création de l'effet. Pas de MediaProjection. Journal interne : `OverlayLog` (tag logcat `RedMagicIsland`).
+- **v1.2.0 — activités et mode Île iPhone** : `core/Activities.kt` (`LiveActivity`, `ActivityKind`, `ActivityClassifier`, `formatDuration`, `formatEta`), `IslandView` réécrit (pilule 120×34 dp, cercle 34 dp, cartes 88–148 dp, gestes, rendu des 7 types d'activité, onde animée), `StatusBarMaskView` simplifié (masque + heure/batterie façon iPhone, utilisé seulement en mode `BLACK_BAR`), `IslandService` adapté (masque conditionnel, activités, gestes, preuve), `Prefs.displayMode`/`notificationsInIsland`/liste blanche d'applis. `core/Style.kt` ajoute `IslandDisplayMode`. `LayoutPolicy`/`IslandArrangement`/`IslandStyle` conservés pour compatibilité.
 - **Animations** : `SpringAnimation` / `SpringForce` (stiffness 520, damping 0.78 → ~0,45 s) pour largeur, hauteur, rayon et alpha ; ressort séparé pour le reflet directionnel ; deux îles et glissement horizontal. Aucun rendu au repos (invalidation seulement pendant l'animation ou au changement de données).
 - **Données** : modules isolés dans `data/Modules.kt` (interface `IslandModule<T>`, `ModuleState.Ok/Ko`, `runModule` avec `try/catch(Throwable)`). Voir [`COMPATIBILITE.md`](COMPATIBILITE.md).
 - **Alerte de compatibilité** : `data/AlertPolicy.kt` (`computeBroken`, `NEVER_ALERT_IDS = {service, overlay_attache}`). Seuls les modules critiques qui ont déjà fonctionné et échouent maintenant déclenchent l'alerte ; jamais quand l'île est désactivée ou en mode démo. L'ancienne notification (id 1002) est annulée dès que la liste redevient vide.
-- **Ticker** : 1 Hz **seulement** quand l'île est étirée ou qu'un média joue ; sinon un réveil par minute (changement d'heure).
+- **Ticker** : 1 Hz **seulement** quand l'île est dépliée, qu'un média joue ou qu'une activité est en cours ; sinon un réveil par minute (changement d'heure). L'onde animée tourne à ~30 i/s uniquement si visible et si la musique joue ou qu'un enregistrement tourne ; rien au repos.
 - **Relance** : interrupteur = `Prefs.islandEnabled` (intention), l'appli relance le service tant qu'il est allumé (`LaunchedEffect` toutes les 1,5 s dans Accueil, `onResume`, `BootReceiver`, `START_STICKY`). Le service ne force jamais `islandEnabled` à vrai.
-- **Mode démo** : données injectées (22:48, 144Hz, 3 notifications dont « Messages / Léa », Bluetooth, alarme, vibreur, 83.4 KB/s, Wi-Fi, signal, batterie 23 %, « Rebel Yell – Billy Idol » avec pochette générée) + bouton « Simuler une notification » (auto-étirement 4 s). Aucune alerte de compatibilité en mode démo.
+- **Mode démo** : 8 scénarios (`DemoScenario` : Musique, Musique + minuteur, Minuteur, Navigation, Appel, Enregistrement, Partage, Note tierce) avec « Rebel Yell – Billy Idol » et pochette générée, minuteur 25:00, appel de Léa Martin, etc. + bouton « Simuler une alerte notification » (carte legacy 4 s si l'option notifications dans l'île est activée). Aucune alerte de compatibilité en mode démo.
 
 ### Construire soi-même
 
@@ -234,7 +289,7 @@ adb shell appops set com.hugo.redmagicisland SYSTEM_ALERT_WINDOW allow
 # ou, sans wrapper : gradle assembleRelease testDebugUnitTest lintDebug
 ```
 
-Le workflow `.github/workflows/release.yml` (GitHub Actions, Gradle 8.14.3 + JDK 17) lance les tests, le lint, reconstruit l'APK signé et l'attache à la release sur un tag `v*`. Le workflow `attach-assets.yml` relance tests + lint, reconstruit l'APK signé et l'attache à la release `v1.1.0` avec les captures `docs/captures/v1.1.0/*.jpg` (notes dans `docs/release-v1.1.0.md`, référence Apple dans `docs/reference-apple.md`).
+Le workflow `.github/workflows/release.yml` (GitHub Actions, Gradle 8.14.3 + JDK 17) lance les tests, le lint, reconstruit l'APK signé et l'attache à la release sur un tag `v*`. Le workflow `attach-assets.yml` relance tests + lint, reconstruit l'APK signé et l'attache à la release `v1.2.0` avec les captures `docs/captures/v1.2.0/*.jpg` (notes dans `docs/release-v1.2.0.md`, référence Apple dans `docs/reference-apple.md`).
 
 ### Signature
 
@@ -250,7 +305,7 @@ Vérification : `apksigner verify --print-certs app-release.apk`.
 
 ```
 app/src/main/java/com/hugo/redmagicisland/
-  core/      Models (DisplayProof, ActiveNotification), Prefs, DemoData, Style (thèmes/arrangements/tailles), LayoutPolicy, DisplayPolicy
+  core/      Models (DisplayProof, ActiveNotification), Activities (LiveActivity, ActivityClassifier), Prefs, DemoData (scénarios d'activités), Style (thèmes/modes/tailles), LayoutPolicy, DisplayPolicy
   data/      Modules (sources isolées, dont MaskModule), Repository (agrégat + notifications + auto-diagnostic), AlertPolicy
   service/   IslandService (overlay, masque, preuve, haptique, plein écran, auto-pop), IslandAccessibilityService, IslandNotificationsListener, BootReceiver
   overlay/   IslandView (thèmes, arrangements, deux îles, gestes, ressort), IslandStyle (specs + rangée d'icônes), GlassShader (AGSL Verre), StatusBarMaskView (masque opaque + bande)

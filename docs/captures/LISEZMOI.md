@@ -1,6 +1,53 @@
 # Captures d'écran — comment elles sont produites
 
-## v1.1.0 (dossier `v1.1.0/`)
+## v1.2.0 (dossier `v1.2.0/`)
+
+Les images de `v1.2.0/` sont des **rendus JVM** du vrai code (`IslandView`, `StatusBarMaskView`,
+`DemoData`, `ActivityClassifier`, `LiveData`) produits par `IslandScreenshotTest.kt` sous Robolectric
+(graphismes natifs Skia, sans téléphone) à la taille réelle du RedMagic 11 Pro de Hugo :
+**1216 × 760 px, 520 dpi** (≈ 374 dp de large, barre d'état 107 px).
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+Chaque scène superpose : une appli claire avec du texte blanc, une **fausse barre d'état réelle**
+(22:48 à gauche, 5G + batterie à droite) et l'île (`IslandView`). En mode **Île iPhone** (défaut),
+**aucun masque** n'est dessiné : la barre réelle et le fond de l'appli restent visibles autour de la
+pilule / de la carte ; les tests pixels vérifient que les coins et les côtés restent transparents.
+En mode **Barre noire intégrée** (option), le masque opaque `StatusBarMaskView` (107 px, toute largeur,
+heure + batterie façon iPhone) recouvre la rangée réelle, puis l'île est dessinée par-dessus.
+
+Limite honnête : dans ces rendus JVM, `shaderEnabled = false` et `blurEnabled = false`.
+Pour « Verre », le shader AGSL de réfraction n'est donc pas exécuté (repli Canvas opaque du même thème).
+
+| Fichier | Mode | Thème | Activité / état |
+|---|---|---|---|
+| `01-iphone-pilule-musique.jpg` | Île iPhone | Noir Apple | Pilule : pochette + onde animée |
+| `02-iphone-pilule-minuteur.jpg` | Île iPhone | Noir Apple | Pilule : glyphe + compte à rebours 25:00 |
+| `03-iphone-pilule-appel.jpg` | Île iPhone | Noir Apple | Pilule : combiné + durée |
+| `04-iphone-pilule-enregistrement.jpg` | Île iPhone | Noir Apple | Pilule : micro + onde rouge |
+| `05-iphone-deux-activites.jpg` | Île iPhone | Noir Apple | Pilule musique + cercle minuteur détaché |
+| `06-iphone-deux-activites-echange.jpg` | Île iPhone | Noir Apple | Après échange : minuteur dans la pilule, cercle pochette |
+| `07-iphone-carte-musique.jpg` | Île iPhone | Noir Apple | Carte musique 350 dp (148 dp de haut) |
+| `08-iphone-carte-minuteur.jpg` | Île iPhone | Noir Apple | Carte minuteur (118 dp) avec Pause / Arrêter |
+| `09-iphone-carte-navigation.jpg` | Île iPhone | Noir Apple | Carte navigation (118 dp) : instruction, ETA, progression |
+| `10-iphone-carte-appel.jpg` | Île iPhone | Noir Apple | Carte appel (94 dp) : Muet / Haut-parleur / Raccrocher |
+| `11-iphone-carte-enregistrement.jpg` | Île iPhone | Noir Apple | Carte enregistrement (100 dp) : durée, onde, Arrêter |
+| `12-iphone-carte-partage.jpg` | Île iPhone | Noir Apple | Carte partage de connexion (92 dp) |
+| `13-iphone-carte-note.jpg` | Île iPhone | Noir Apple | Carte activité tierce / note (122 dp) |
+| `14-iphone-alerte-notification.jpg` | Île iPhone | Noir Apple | Ancienne carte notification (option notifications dans l'île) |
+| `15-iphone-verre-pilule-musique.jpg` | Île iPhone | Verre | Pilule musique |
+| `16-iphone-verre-carte-musique.jpg` | Île iPhone | Verre | Carte musique |
+| `17-iphone-neon-pilule-musique.jpg` | Île iPhone | Néon | Pilule musique |
+| `18-iphone-neon-carte-musique.jpg` | Île iPhone | Néon | Carte musique |
+| `19-iphone-carte-musique-titre-long.jpg` | Île iPhone | Noir Apple | Titre et artiste longs : ellipse propre |
+| `20-barre-noire-pilule-musique.jpg` | Barre noire | Noir Apple | Masque pleine largeur + pilule musique |
+| `21-barre-noire-deux-activites.jpg` | Barre noire | Noir Apple | Masque pleine largeur + pilule + cercle |
+| `22-barre-noire-carte-musique.jpg` | Barre noire | Noir Apple | Masque pleine largeur + carte musique |
+| `comparaison-avant-v1.1.0-apres-v1.2.0.jpg` | — | — | Avant v1.1.0 (barre noire pleine largeur, icônes inventées) / après v1.2.0 (carte seule, fond réel visible autour) |
+
+## v1.1.0 (dossier `v1.1.0/`) — historique
 
 Les images de `v1.1.0/` sont des **rendus JVM** du vrai code (`IslandView`, `StatusBarMaskView`,
 `StatusRowPainter`, `IslandStyle`, `LayoutPolicy`) produits par `IslandScreenshotTest.kt` sous Robolectric

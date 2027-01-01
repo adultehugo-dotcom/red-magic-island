@@ -14,8 +14,29 @@ import androidx.core.content.ContextCompat
 import com.hugo.redmagicisland.R
 import kotlin.random.Random
 
+/** Scénarios de démonstration pour tester toutes les activités sans attendre une vraie appli. */
+enum class DemoScenario(val label: String) {
+    MUSIC("Musique"),
+    MUSIC_TIMER("Musique + minuteur"),
+    TIMER("Minuteur"),
+    NAVIGATION("Navigation"),
+    CALL("Appel"),
+    RECORDING("Enregistrement"),
+    HOTSPOT("Partage de connexion"),
+    NOTES("Note tierce"),
+}
+
 /** Données fictives du mode démo : elles reproduisent la barre d'état de Hugo (capture du 31.12). */
 object DemoData {
+    val scenarios: List<DemoScenario> = DemoScenario.values().toList()
+    @Volatile var scenario: DemoScenario = DemoScenario.MUSIC
+    @Volatile private var demoStartElapsed: Long = SystemClock.elapsedRealtime()
+    @Volatile private var timerPaused: Boolean = false
+    @Volatile private var timerFrozenMs: Long = -1L
+    @Volatile private var timerEnded: Boolean = false
+    @Volatile private var callEnded: Boolean = false
+    @Volatile private var recordingEnded: Boolean = false
+    private const val TIMER_TOTAL_MS = 1_500_000L
     const val TIME = "22:48"
     const val REFRESH = "144Hz"
     const val SPEED = "83.4 KB/s"
@@ -50,6 +71,176 @@ object DemoData {
         demoPositionSetAt = SystemClock.elapsedRealtime()
         extraCount = 0
         notifCache = null
+        scenario = DemoScenario.MUSIC
+        demoStartElapsed = SystemClock.elapsedRealtime()
+        timerPaused = false
+        timerFrozenMs = -1L
+        timerEnded = false
+        callEnded = false
+        recordingEnded = false
+    }
+
+    fun selectScenario(s: DemoScenario) {
+        scenario = s
+        demoStartElapsed = SystemClock.elapsedRealtime()
+        timerPaused = false
+        timerFrozenMs = -1L
+        timerEnded = false
+        callEnded = false
+        recordingEnded = false
+    }
+
+    /** Action sur une carte de démo (Pause/Arrêter/Raccrocher) : met à jour l'état simulé. */
+    fun performAction(a: LiveActivity, actionIndex: Int) {
+        val title = a.actions.getOrNull(actionIndex)?.title?.lowercase().orEmpty()
+        when (a.kind) {
+            ActivityKind.TIMER -> {
+                if (title.contains("arrêt") || title.contains("stop") || title.contains("termin")) {
+                    timerEnded = true
+                } else if (title.contains("pause") || title.contains("reprendre") || title.contains("play")) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (!timerPaused) {
+                        timerFrozenMs = (demoStartElapsed + TIMER_TOTAL_MS - now).coerceAtLeast(0L)
+                        timerPaused = true
+                    } else {
+                        demoStartElapsed = now - (TIMER_TOTAL_MS - timerFrozenMs.coerceAtLeast(0L))
+                        timerPaused = false
+                        timerFrozenMs = -1L
+                    }
+                }
+            }
+            ActivityKind.CALL -> if (title.contains("raccroch") || title.contains("end") || title.contains("hang")) callEnded = true
+            ActivityKind.RECORDING -> if (title.contains("arrêt") || title.contains("stop")) recordingEnded = true
+            else -> {}
+        }
+    }
+
+    /** Activités simulées pour l'île (musique, minuteur, navigation, appel, enregistrement, partage, note). */
+    fun activities(ctx: Context): List<LiveActivity> {
+        val now = SystemClock.elapsedRealtime()
+        val out = ArrayList<LiveActivity>()
+        val needMusic = scenario == DemoScenario.MUSIC || scenario == DemoScenario.MUSIC_TIMER
+        val needTimer = scenario == DemoScenario.MUSIC_TIMER || scenario == DemoScenario.TIMER
+        if (needMusic) {
+            val m = media(ctx)
+            out.add(
+                LiveActivity(
+                    id = "demo:music",
+                    kind = ActivityKind.MUSIC,
+                    appLabel = "Musique",
+                    packageName = "demo",
+                    title = m.title,
+                    subtitle = m.artist,
+                    text = m.artist,
+                    art = m.art,
+                    playing = m.playing,
+                    canPrev = true,
+                    canNext = true,
+                    durationMs = m.durationMs,
+                    positionBaseMs = m.positionBaseMs,
+                    positionSetAt = m.positionSetAt,
+                    startWallMs = 1_700_000_000_000L,
+                )
+            )
+        }
+        if (needTimer && !timerEnded) {
+            val end = demoStartElapsed + TIMER_TOTAL_MS
+            out.add(
+                LiveActivity(
+                    id = "demo:timer",
+                    kind = ActivityKind.TIMER,
+                    appLabel = "Horloge",
+                    packageName = "demo",
+                    title = "Minuteur",
+                    subtitle = "Fin à 15:32",
+                    timerCountDown = true,
+                    timerEndElapsedMs = end,
+                    timerRunning = !timerPaused,
+                    frozenRemainingMs = if (timerPaused) timerFrozenMs else -1L,
+                    compactText = formatDuration(if (timerPaused) timerFrozenMs else (end - now).coerceAtLeast(0L)),
+                    actions = listOf(
+                        ActivityAction(if (timerPaused) "Reprendre" else "Pause"),
+                        ActivityAction("Arrêter"),
+                    ),
+                    startWallMs = 1_700_000_001_000L,
+                )
+            )
+        }
+        when (scenario) {
+            DemoScenario.NAVIGATION -> out.add(
+                LiveActivity(
+                    id = "demo:nav",
+                    kind = ActivityKind.NAVIGATION,
+                    appLabel = "Maps",
+                    packageName = "demo",
+                    title = "Tournez à droite",
+                    subtitle = "sur Boulevard Voltaire",
+                    text = "Puis 1,2 km · arrivée 14:32",
+                    compactText = "12 min",
+                    progress = 0.42f,
+                    startWallMs = 1_700_000_002_000L,
+                )
+            )
+            DemoScenario.CALL -> if (!callEnded) out.add(
+                LiveActivity(
+                    id = "demo:call",
+                    kind = ActivityKind.CALL,
+                    appLabel = "Téléphone",
+                    packageName = "demo",
+                    title = "Léa Martin",
+                    subtitle = "Appel en cours",
+                    timerCountDown = false,
+                    timerEndElapsedMs = demoStartElapsed,
+                    timerRunning = true,
+                    actions = listOf(ActivityAction("Muet"), ActivityAction("Haut-parleur"), ActivityAction("Raccrocher")),
+                    startWallMs = 1_700_000_003_000L,
+                )
+            )
+            DemoScenario.RECORDING -> if (!recordingEnded) out.add(
+                LiveActivity(
+                    id = "demo:rec",
+                    kind = ActivityKind.RECORDING,
+                    appLabel = "Enregistreur",
+                    packageName = "demo",
+                    title = "Enregistrement vocal",
+                    text = "Mémo vocal",
+                    timerCountDown = false,
+                    timerEndElapsedMs = demoStartElapsed,
+                    timerRunning = true,
+                    actions = listOf(ActivityAction("Arrêter")),
+                    startWallMs = 1_700_000_004_000L,
+                )
+            )
+            DemoScenario.HOTSPOT -> out.add(
+                LiveActivity(
+                    id = "demo:hotspot",
+                    kind = ActivityKind.HOTSPOT,
+                    appLabel = "Paramètres",
+                    packageName = "demo",
+                    title = "Partage de connexion",
+                    subtitle = "2 appareils connectés",
+                    text = "2 appareils connectés",
+                    compactText = "2",
+                    startWallMs = 1_700_000_005_000L,
+                )
+            )
+            DemoScenario.NOTES -> out.add(
+                LiveActivity(
+                    id = "demo:note",
+                    kind = ActivityKind.GENERIC,
+                    appLabel = "Notes",
+                    packageName = "demo",
+                    title = "Liste de courses",
+                    subtitle = "3 articles",
+                    text = "Acheter du pain, du café et des fruits",
+                    compactText = "3",
+                    actions = listOf(ActivityAction("Suivant"), ActivityAction("Fermer")),
+                    startWallMs = 1_700_000_006_000L,
+                )
+            )
+            else -> {}
+        }
+        return out
     }
 
     /** Ajoute une notification de démo en tête et renvoie la nouvelle liste. */
@@ -100,6 +291,75 @@ object DemoData {
         }
         notifCache = list
         return list
+    }
+
+    /** Activités d'aperçu (Réglages / Accueil), sans toucher au scénario réel du mode démo. */
+    fun previewActivities(ctx: Context, s: DemoScenario): List<LiveActivity> {
+        val now = SystemClock.elapsedRealtime()
+        val out = ArrayList<LiveActivity>()
+        fun musicAct(): LiveActivity {
+            val m = media(ctx)
+            return LiveActivity(
+                id = "preview:music", kind = ActivityKind.MUSIC, appLabel = "Musique", packageName = "demo",
+                title = m.title, subtitle = m.artist, text = m.artist, art = m.art, playing = m.playing,
+                canPrev = true, canNext = true, durationMs = m.durationMs, positionBaseMs = m.positionBaseMs,
+                positionSetAt = m.positionSetAt, startWallMs = 1_700_000_000_000L,
+            )
+        }
+        fun timerAct(): LiveActivity {
+            val remaining = 1_499_000L
+            return LiveActivity(
+                id = "preview:timer", kind = ActivityKind.TIMER, appLabel = "Horloge", packageName = "demo",
+                title = "Minuteur", subtitle = "Fin à 15:32", timerCountDown = true,
+                timerEndElapsedMs = now + remaining, timerRunning = true, compactText = formatDuration(remaining),
+                actions = listOf(ActivityAction("Pause"), ActivityAction("Arrêter")), startWallMs = 1_700_000_001_000L,
+            )
+        }
+        when (s) {
+            DemoScenario.MUSIC -> out.add(musicAct())
+            DemoScenario.MUSIC_TIMER -> { out.add(musicAct()); out.add(timerAct()) }
+            DemoScenario.TIMER -> out.add(timerAct())
+            DemoScenario.NAVIGATION -> out.add(
+                LiveActivity(
+                    id = "preview:nav", kind = ActivityKind.NAVIGATION, appLabel = "Maps", packageName = "demo",
+                    title = "Tournez à droite", subtitle = "sur Boulevard Voltaire", text = "Puis 1,2 km · arrivée 14:32",
+                    compactText = "12 min", progress = 0.42f, startWallMs = 1_700_000_002_000L,
+                )
+            )
+            DemoScenario.CALL -> out.add(
+                LiveActivity(
+                    id = "preview:call", kind = ActivityKind.CALL, appLabel = "Téléphone", packageName = "demo",
+                    title = "Léa Martin", subtitle = "Appel en cours", timerCountDown = false,
+                    timerEndElapsedMs = now - 83_000L, timerRunning = true,
+                    actions = listOf(ActivityAction("Muet"), ActivityAction("Haut-parleur"), ActivityAction("Raccrocher")),
+                    startWallMs = 1_700_000_003_000L,
+                )
+            )
+            DemoScenario.RECORDING -> out.add(
+                LiveActivity(
+                    id = "preview:rec", kind = ActivityKind.RECORDING, appLabel = "Enregistreur", packageName = "demo",
+                    title = "Enregistrement vocal", text = "Mémo vocal", timerCountDown = false,
+                    timerEndElapsedMs = now - 12_000L, timerRunning = true,
+                    actions = listOf(ActivityAction("Arrêter")), startWallMs = 1_700_000_004_000L,
+                )
+            )
+            DemoScenario.HOTSPOT -> out.add(
+                LiveActivity(
+                    id = "preview:hotspot", kind = ActivityKind.HOTSPOT, appLabel = "Paramètres", packageName = "demo",
+                    title = "Partage de connexion", subtitle = "2 appareils connectés", text = "2 appareils connectés",
+                    compactText = "2", startWallMs = 1_700_000_005_000L,
+                )
+            )
+            DemoScenario.NOTES -> out.add(
+                LiveActivity(
+                    id = "preview:note", kind = ActivityKind.GENERIC, appLabel = "Notes", packageName = "demo",
+                    title = "Liste de courses", subtitle = "3 articles", text = "Acheter du pain, du café et des fruits",
+                    compactText = "3", actions = listOf(ActivityAction("Suivant"), ActivityAction("Fermer")),
+                    startWallMs = 1_700_000_006_000L,
+                )
+            )
+        }
+        return out
     }
 
     fun snapshot(ctx: Context): StatusSnapshot {

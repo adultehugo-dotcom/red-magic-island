@@ -1,0 +1,123 @@
+import re
+
+# ---------------- workflow ----------------
+p='.github/workflows/attach-assets.yml'
+s=open(p).read()
+s=s.replace('v1.0.2','v1.0.3').replace('V1.0.2','V1.0.3')
+s=s.replace('''      - name: APK release sign\u00e9
+        run: gradle --no-daemon assembleRelease
+''','''      - name: APK release sign\u00e9
+        run: gradle --no-daemon assembleRelease
+
+      - name: Lint Android
+        run: gradle --no-daemon lintDebug
+''')
+s=s.replace('red-magic-island-1.0.2.apk','red-magic-island-1.0.3.apk')
+s=s.replace('''          gh release view "$TAG" >/dev/null 2>&1 || \\
+            gh release create "$TAG" --title "Red Magic Island v1.0.3" --notes "Correctif : \u00eele affich\u00e9e au-dessus de la barre d'\u00e9tat (service d'accessibilit\u00e9, TYPE_ACCESSIBILITY_OVERLAY + masque) et fin des fausses alertes de compatibilit\u00e9. APK release sign\u00e9 et captures, construits par GitHub Actions."
+          gh release upload "$TAG" red-magic-island-1.0.3.apk --clobber''','''          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Red Magic Island v1.0.3" --notes-file docs/release-v1.0.3.md
+          else
+            gh release create "$TAG" --title "Red Magic Island v1.0.3" --notes-file docs/release-v1.0.3.md
+          fi
+          gh release upload "$TAG" red-magic-island-1.0.3.apk --clobber''')
+s=s.replace('''# Reconstruit l'APK release sign\u00e9 et r\u00e9g\u00e9n\u00e8re les captures, puis les attache \u00e0 la release v1.0.3.''','''# Reconstruit l'APK release sign\u00e9 (tests + lint), v\u00e9rifie la signature, puis l'attache \u00e0 la release v1.0.3.
+# Les notes de version sont dans docs/release-v1.0.3.md.''')
+open(p,'w').write(s)
+
+# ---------------- README ----------------
+p='README.md'
+s=open(p).read()
+anchor='## Nouveaut\u00e9 v1.0.2 \u2014 correctif apr\u00e8s le test de la v1.0.1 sur le RedMagic 11 Pro'
+assert anchor in s
+new_section='''## Nouveaut\u00e9 v1.0.3 \u2014 correctif apr\u00e8s le test de la v1.0.2 sur le RedMagic 11 Pro
+
+**Ce qui n'allait pas en v1.0.2 (test r\u00e9el du 11 Pro, REDMAGICOS11.5.9MR1_EA, Android 16)**
+
+- **\u00cele invisible.** La fen\u00eatre existait bien (409\u00d7162 px \u00e0 0,0, couche 3, taille exacte de l'\u00eele repli\u00e9e) mais ne dessinait rien. Cause : `IslandView.ensureShader()` cr\u00e9ait le `RenderEffect` (`createRuntimeShaderEffect`) **avant** de poser les uniformes ; Android **copie les uniformes \u00e0 la cr\u00e9ation de l'effet**, et l'ancien code ne faisait ensuite que `setFloatUniform`. L'effet restait donc avec `center`, `halfSize`, `radius`, `sheen`, `band`, `shadow` = 0 : dans l'AGSL, tous les pixels tombaient dans la branche \u00ab ombre \u00bb avec `smoothstep(0, 0, ds)` = 0 \u2192 **sortie transparente**.
+- **Flou plein \u00e9cran.** `syncIslandBlur()` posait `FLAG_BLUR_BEHIND` + `blurBehindRadius` sur la fen\u00eatre de l'\u00eele. Sur Android, \u00ab blur behind \u00bb floute **tout l'\u00e9cran** derri\u00e8re la fen\u00eatre, pas seulement la zone de la capsule ; constat\u00e9 trois fois sur REDMAGICOS.
+- **Masque absent.** `statusBarVisibleForMask()` sautait le masque quand la sonde d'accessibilit\u00e9 ne confirmait pas la barre et que l'indice d'insets \u00e9tait faux (0 inset possible pour un `Service`, liste de fen\u00eatres vide au premier instant).
+- **Preuve d'affichage incoh\u00e9rente.** « aucune fen\u00eatre / GONE (8) » alors que la m\u00eame preuve listait `#4 'RedMagicIsland' 409x162@0 L=3`. Au retrait, `cleanupPartialWindows()` appelait `removeView` (asynchrone) et oubliait `view` tout de suite ; la preuve \u00e9tait lue avant le retrait effectif, puis restait fig\u00e9e car `refreshDisplayProofNow()` quittait si le service \u00e9tait arr\u00eat\u00e9.
+
+**Ce qui change en v1.0.3**
+
+- **Shader AGSL r\u00e9par\u00e9** : `applyGlassEffect()` pose les uniformes puis **recr\u00e9e et r\u00e9installe le `RenderEffect`** \u00e0 chaque changement (g\u00e9om\u00e9trie, taille, reflet, donn\u00e9es), avec cache des derni\u00e8res valeurs. AGSL durci (`max(band, 1.0)`, `max(shadow, 0.001)`, `max(q, float2(0.0))`). Shader refus\u00e9 \u2192 repli verre Canvas, jamais d'\u00e9cran vide.
+- **Plus aucun flou syst\u00e8me** : suppression totale de `FLAG_BLUR_BEHIND`, `blurBehindRadius`, `syncIslandBlur`, `blurListener`, `isBlurEnabled`. Le verre est dessin\u00e9 uniquement par l'AGSL (r\u00e9fraction/lentille, dispersion chromatique, Fresnel + liser\u00e9, reflet, grain, ombre) ; `IslandView.blurEnabled = false` par d\u00e9faut.
+- **Masque garanti** : ajout\u00e9 en mode accessibilit\u00e9 d\u00e8s que la hauteur de barre est connue (`> 0`), sans d\u00e9pendre de la sonde ; trou arrondi de la forme de la capsule (`clipOutPath`).
+- **Preuve honn\u00eate** : retrait **synchrone** `removeViewImmediate` (repli `removeView`), avec le `WindowManager` qui a cr\u00e9\u00e9 la fen\u00eatre ; en cas d'\u00e9chec, raison + pile d'appels dans `lastRemoveError` (`formatRemovalError`), vue conserv\u00e9e dans `pendingRemovals` et retent\u00e9e apr\u00e8s 900 ms. `computeDisplayVerdict()` ne dit **jamais** \u00ab aucune fen\u00eatre \u00bb si la sonde voit `RedMagicIsland`. Deux nouvelles lignes : \u00ab Fen\u00eatre d'\u00eele vue (accessibilit\u00e9) \u00bb et \u00ab Dernier \u00e9chec de retrait \u00bb. `refreshDisplayProofNow()` recalcule une preuve fra\u00eeche m\u00eame service arr\u00eat\u00e9 (`buildStoppedProof()`), avec rev\u00e9rification diff\u00e9r\u00e9e (350 ms) si la sonde voit encore l'\u00eele.
+- **Journal interne logcat** tag `RedMagicIsland` (`service/OverlayLog.kt`) : `addView`, `updateViewLayout`, `removeView`/`removeViewImmediate` avec titre, type de fen\u00eatre, h\u00f4te, `WindowManager` (classe + identit\u00e9), taille/position/flags ; plus `showOverlay`, `attemptAddWindows`, `hideOverlay`, `dropAccessibilityWindows`.
+
+'''
+s=s.replace(anchor, new_section+anchor, 1)
+s=s.replace('red-magic-island-1.0.2.apk','red-magic-island-1.0.3.apk')
+s=s.replace('**versionCode 3 / versionName 1.0.2**','**versionCode 4 / versionName 1.0.3**')
+s=s.replace('les attachent \u00e0 la release `v1.0.2` par le workflow `.github/workflows/attach-assets.yml`.','les attachent \u00e0 la release `v1.0.3` par le workflow `.github/workflows/attach-assets.yml`.')
+s=s.replace('''dans laquelle le verre et le flou restent r\u00e9els (trou transparent dans le masque sous la fen\u00eatre de l'\u00eele).''','''dans laquelle le verre est dessin\u00e9 par le shader AGSL (trou arrondi transparent dans le masque sous la fen\u00eatre de l'\u00eele).''')
+s=s.replace('''  Flags : `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED` (+ `FLAG_BLUR_BEHIND` si le flou syst\u00e8me est actif ; masque en plus `FLAG_NOT_TOUCHABLE`), gravit\u00e9 `TOP | CENTER_HORIZONTAL`. `blurBehindRadius` est limit\u00e9 au rectangle de l'\u00eele. `StatusBarMaskView` (masque) dessine tout sauf un trou `clipOutRect` sous la fen\u00eatre de l'\u00eele.''','''  Flags : `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_HARDWARE_ACCELERATED` (masque en plus `FLAG_NOT_TOUCHABLE`), gravit\u00e9 `TOP | CENTER_HORIZONTAL`. **Aucun flou syst\u00e8me** : ni `FLAG_BLUR_BEHIND` ni `blurBehindRadius`. `StatusBarMaskView` (masque) dessine tout sauf un trou arrondi `clipOutPath` (forme de la capsule) sous la fen\u00eatre de l'\u00eele.''')
+s=s.replace('''**Flou r\u00e9el** : `blurBehindRadius` + `FLAG_BLUR_BEHIND`, suivi via `addCrossWindowBlurEnabledListener`. Pas de MediaProjection.''','''**Pas de flou syst\u00e8me** (il floute tout l'\u00e9cran derri\u00e8re une fen\u00eatre d'overlay) : les uniformes sont pos\u00e9s puis le `RenderEffect` est recr\u00e9\u00e9 \u00e0 chaque changement (`applyGlassEffect`), car Android copie les uniformes \u00e0 la cr\u00e9ation de l'effet. Pas de MediaProjection. Journal interne : `OverlayLog` (tag logcat `RedMagicIsland`).''')
+s=s.replace('pour largeur, hauteur, rayon, flou et alpha','pour largeur, hauteur, rayon et alpha')
+s=s.replace('''| Le verre para\u00eet moins transparent | Le flou syst\u00e8me est coup\u00e9 (\u00e9conomie de batterie, mode jeu) : l'\u00eele utilise son repli verre dessin\u00e9. Diagnostic \u2192 \u00ab Flou d'arri\u00e8re-plan syst\u00e8me \u00bb. |''','''| L'\u00eele reste invisible ou le masque manque | Ouvrir Diagnostic \u2192 **Preuve d'affichage** (lignes \u00ab Fen\u00eatre d'\u00eele vue (accessibilit\u00e9) \u00bb, \u00ab Dernier \u00e9chec de retrait \u00bb, \u00ab Fen\u00eatres vues \u00bb) et envoyer un logcat filtr\u00e9 : `adb logcat -s RedMagicIsland`. |''')
+s=s.replace('''Le workflow `attach-assets.yml` reconstruit l'APK et r\u00e9g\u00e9n\u00e8re les captures, puis les attache \u00e0 la release `v1.0.2`.''','''Le workflow `attach-assets.yml` relance tests + lint, reconstruit l'APK sign\u00e9 et l'attache \u00e0 la release `v1.0.3` (notes dans `docs/release-v1.0.3.md`).''')
+open(p,'w').write(s)
+
+# ---------------- COMPATIBILITE ----------------
+p='COMPATIBILITE.md'
+s=open(p).read()
+s=s.replace('# Compatibilit\u00e9 \u2014 Red Magic Island 1.0.2','# Compatibilit\u00e9 \u2014 Red Magic Island 1.0.3',1)
+s=s.replace('| versionCode / versionName | 3 / 1.0.2 |','| versionCode / versionName | 4 / 1.0.3 |')
+s=s.replace('33 tests unitaires JUnit (dont 14 `DisplayPolicyTest` et 11 anti-fausse-alerte)','37 tests unitaires JUnit (dont 18 `DisplayPolicyTest` et 11 anti-fausse-alerte)')
+s=s.replace('(v1.0.2 : comportement r\u00e9el de `TYPE_ACCESSIBILITY_OVERLAY` \u00e0 confirmer via la \u00ab Preuve d'affichage \u00bb)','(v1.0.3 : rendu AGSL r\u00e9el, absence de flou plein \u00e9cran et masque \u00e0 confirmer via la \u00ab Preuve d'affichage \u00bb et `adb logcat -s RedMagicIsland`)')
+anchor='## Correctif v1.0.2 \u2014 cause r\u00e9elle apr\u00e8s le test de la v1.0.1'
+assert anchor in s
+new='''## Correctif v1.0.3 \u2014 causes r\u00e9elles apr\u00e8s le test de la v1.0.2
+
+### Ce que montrait le test r\u00e9el (vid\u00e9o + capture `preuve-diagnostic.jpg`)
+
+- Interrupteur allum\u00e9 7 s : \u00e9cran entier flou et pixellis\u00e9, barre d'\u00e9tat normale visible (11:33, 144Hz, ic\u00f4nes), aucun masque, aucune capsule. Extinction : \u00e9cran net imm\u00e9diatement.
+- Preuve d'affichage : `Type : aucune`, `isAttachedToWindow : non`, `isShown : non`, `windowVisibility : GONE (8)`, `derni\u00e8re erreur addView : aucune`, `Barre d'\u00e9tat r\u00e9ellement visible : OUI (fen\u00eatres d'accessibilit\u00e9 (4))`, `Couches : \u00eele 3 / barre 1`, `Fen\u00eatres vues : #4 'RedMagicIsland' 409x162@0 L=3 ; #3 'Navigation bar' 390x65@2623 L=2 ; #3 '' 1216x107@0 L=1 ; #1 'Red Magic Island' 1216x2688@0 L=0`, `Placement : ile d\u00e9sactiv\u00e9e (aucune fen\u00eatre)`.
+- 409\u00d7162 px = 126\u00d750 dp (\u00eele repli\u00e9e 110\u00d734 dp + marge 8 dp) : la fen\u00eatre de l'\u00eele \u00e9tait bien l\u00e0, \u00e0 la bonne taille et \u00e0 la bonne place, mais ne dessinait rien.
+
+### Causes et corrections
+
+| Point | Cause r\u00e9elle | Correction v1.0.3 |
+|---|---|---|
+| \u00cele invisible | `IslandView.ensureShader()` appelait `RenderEffect.createRuntimeShaderEffect(rs, "content")` **avant** tout `setFloatUniform` ; Android copie les uniformes \u00e0 la cr\u00e9ation de l'effet. Un `setFloatUniform` ult\u00e9rieur ne modifie pas l'effet d\u00e9j\u00e0 pos\u00e9. Uniformes rest\u00e9s \u00e0 0 : `band = 0`, `shadow = 0` \u2192 branche ombre, `smoothstep(0, 0, ds)` = 0 \u2192 alpha 0 partout (sortie transparente). | `applyGlassEffect()` pose les uniformes puis **recr\u00e9e et r\u00e9installe** le `RenderEffect` (cache `lastGlassUniforms` pour \u00e9viter les recr\u00e9ations inutiles). Appel\u00e9 dans `onDraw`, `onSizeChanged`, `applyExpansion` (fin), `sheenProp`, `refreshData`, `refreshGlassEffect`. AGSL durci (`max(band, 1.0)`, `max(shadow, 0.001)`, `max(q, float2(0.0))`, hash `p + float2(45.32, 45.32)`). |
+| Flou plein \u00e9cran | `syncIslandBlur()` posait `FLAG_BLUR_BEHIND` + `blurBehindRadius` sur la fen\u00eatre de l'\u00eele. Doc Android : \u00ab Blur behind blurs the whole screen behind the window \u00bb. Sur REDMAGICOS, flou global. | Suppression totale : `FLAG_BLUR_BEHIND`, `blurBehindRadius`, `syncIslandBlur`, `blurListener`, `isBlurEnabled` retir\u00e9s. `IslandView.blurEnabled = false` par d\u00e9faut, `onIslandGeometry` ignore le rayon. `overlayFlags()` sans flou. Module `flou` : \u00ab disponible (non utilis\u00e9 : verre dessin\u00e9 par l'AGSL) \u00bb. |
+| Masque absent | `statusBarVisibleForMask()` renvoyait `false` si la sonde ne voyait pas la barre et que `statusBarVisibleHint` \u00e9tait `false` (un `Service` peut recevoir 0 inset ; liste de fen\u00eatres vide au d\u00e9part). `updateMetrics` mettait aussi `statusBarVisibleHint = false` sur la seule valeur des insets. | Masque ajout\u00e9 en mode accessibilit\u00e9 d\u00e8s que `statusBarHeightPx > 0`, sans la sonde. `statusBarVisibleHint` ne passe \u00e0 `true` que sur preuve positive (`> 0`). `StatusBarMaskView` : trou arrondi `clipOutPath` (`holeRadius = 17 dp`), marge 8 dp. |
+| Preuve incoh\u00e9rente | `cleanupPartialWindows()` appelait `removeView` (asynchrone : `ViewRootImpl.die(false)` diff\u00e8re MSG_DIE), remettait `view`/`islandParams` \u00e0 `null`, puis `updateDisplayProof()` lisait la sonde avant le retrait effectif. `refreshDisplayProofNow()` faisait `instance ?: return` : service arr\u00eat\u00e9 \u2192 preuve fig\u00e9e. | `removeWindowSafely()` : `removeViewImmediate` (synchrone) puis repli `removeView`, toujours avec le `WindowManager` cr\u00e9ateur ; \u00e9chec \u2192 `formatRemovalError` (raison + 5 frames) dans `IslandService.lastRemoveError`, vue dans `pendingRemovals` avec nouvel essai \u00e0 900 ms. `computeDisplayVerdict` : `islandSeenByAccessibility` + `lastRemoveError`, jamais \u00ab aucune fen\u00eatre \u00bb si la sonde voit `RedMagicIsland`. `DisplayProof` : lignes \u00ab Fen\u00eatre d'\u00eele vue (accessibilit\u00e9) \u00bb et \u00ab Dernier \u00e9chec de retrait \u00bb. `refreshDisplayProofNow()` : `buildStoppedProof()` si service arr\u00eat\u00e9. `updateDisplayProof()` : rev\u00e9rification \u00e0 350 ms (2 max) si `view == null` et sonde voit l'\u00eele. Modules `overlay_attache`/`accessibilite` honn\u00eates. |
+| Journal | Aucun journal des op\u00e9rations de fen\u00eatre. | `service/OverlayLog.kt`, tag logcat `RedMagicIsland` : `addView`, `updateViewLayout`, `removeView`/`removeViewImmediate` avec titre, type, h\u00f4te, `WindowManager` (classe@identit\u00e9), taille/position/flags ; `showOverlay`, `attemptAddWindows`, `hideOverlay`, `dropAccessibilityWindows`, `handleAccessibilityChanged`, `onCreate`/`onDestroy`. |
+
+### Tests et limites
+
+- 37 tests JUnit OK (18 `DisplayPolicyTest`, dont 4 nouveaux), `lintDebug` 0 erreur, `assembleRelease` sign\u00e9 (m\u00eame cl\u00e9 `f497bdae\u2026a36402`, versionCode 4 / 1.0.3).
+- **Non test\u00e9 sur le RedMagic 11 Pro** : le shader AGSL r\u00e9el, l'absence de flou, le masque et l'ordre des couches restent \u00e0 v\u00e9rifier sur le t\u00e9l\u00e9phone (voir les \u00e9tapes ci-dessous).
+
+### \u00c9tapes de v\u00e9rification sur le t\u00e9l\u00e9phone de Hugo (v1.0.3)
+
+1. `adb install -r -d red-magic-island-1.0.3.apk` (m\u00eame package, m\u00eame cl\u00e9 : r\u00e9glages et service d'accessibilit\u00e9 conserv\u00e9s).
+2. Dans un terminal PC : `adb logcat -c` puis `adb logcat -s RedMagicIsland`.
+3. Allumer \u00ab Afficher l'\u00eele \u00bb : attendu capsule de verre seule en haut au centre, barre d'\u00e9tat recouverte (masque noir, trou arrondi sous la capsule), \u00e9cran net partout ailleurs.
+4. Journal attendu : `showOverlay : plan=[ACCESSIBILITY, APPLICATION] \u2026`, `addView 'RedMagicIslandMask' type=TYPE_ACCESSIBILITY_OVERLAY h\u00f4te=AccessibilityService wm=\u2026`, `addView 'RedMagicIslandOutside' \u2026`, `addView 'RedMagicIsland' \u2026`, `attemptAddWindows OK`.
+5. Diagnostic \u2192 Preuve d'affichage : `Type = TYPE_ACCESSIBILITY_OVERLAY (accessibilit\u00e9)`, attach\u00e9e oui, `isShown` oui, `VISIBLE (0)`, `Dernier \u00e9chec de retrait = aucun`, `Fen\u00eatre d'\u00eele vue (accessibilit\u00e9) = OUI (couche N)`, couche \u00eele > couche barre, placement \u00ab au-dessus de la barre d'\u00e9tat \u2026 masque noir \u00bb.
+6. Couper l'interrupteur : `removeViewImmediate 'RedMagicIsland' OK`, `'RedMagicIslandOutside' OK`, `'RedMagicIslandMask' OK` ; la preuve dit \u00ab \u00eele d\u00e9sactiv\u00e9e (aucune fen\u00eatre) \u00bb et `Fen\u00eatre d'\u00eele vue (accessibilit\u00e9) = non`.
+7. `adb shell dumpsys window windows | findstr /i "RedMagicIsland StatusBar"` (Windows) : une seule s\u00e9rie de fen\u00eatres `RedMagicIsland*` quand l'ille est allum\u00e9e (type 2032, `mToken` non nul), aucune apr\u00e8s extinction.
+
+'''
+s=s.replace(anchor, new+anchor, 1)
+s=s.replace('`onIslandGeometry`, `syncIslandBlur`, `blurListener`, `updateMaskWindow`','`onIslandGeometry`, `updateMaskWindow`')
+s=s.replace('''| Flou syst\u00e8me (`flou`) | `WindowManager.isCrossWindowBlurEnabled()`, `addCrossWindowBlurEnabledListener()`, `blurBehindRadius`, `FLAG_BLUR_BEHIND` | 31 | Diagnostic (optionnel) | Verre dessin\u00e9 : fond plus opaque, d\u00e9grad\u00e9s, liser\u00e9s, reflets, grain |''','''| Flou syst\u00e8me (`flou`) | `WindowManager.isCrossWindowBlurEnabled()` (informatif seulement ; plus aucun `FLAG_BLUR_BEHIND` ni `blurBehindRadius` depuis v1.0.3) | 31 | Diagnostic (optionnel) \u2014 disponible (non utilis\u00e9) | Verre dessin\u00e9 par l'AGSL (ou Canvas) |''')
+s=s.replace('| Masque barre d'\u00e9tat | `StatusBarMaskView` : `Canvas.clipOutRect`,','| Masque barre d'\u00e9tat | `StatusBarMaskView` : `Canvas.clipOutPath` (trou arrondi),')
+s=s.replace('1. `service/IslandService.kt` \u2014 `TYPE_ACCESSIBILITY_OVERLAY` accept\u00e9 et au-dessus de la barre d'\u00e9tat, `blurBehindRadius`, `startForeground`','1. `service/IslandService.kt` \u2014 `TYPE_ACCESSIBILITY_OVERLAY` accept\u00e9 et au-dessus de la barre d'\u00e9tat, `removeViewImmediate`, `startForeground`')
+s=s.replace('5. `overlay/IslandView.kt` \u2014 `RuntimeShader` / `RenderEffect` (un shader refus\u00e9 retombe sur le rendu Canvas).','5. `overlay/IslandView.kt` \u2014 `RuntimeShader` / `RenderEffect` : les uniformes sont copi\u00e9s \u00e0 `createRuntimeShaderEffect`, l\'effet est recr\u00e9\u00e9 \u00e0 chaque changement (`applyGlassEffect`) ; un shader refus\u00e9 retombe sur le rendu Canvas.')
+s=s.replace('- **Flou derri\u00e8re l\'overlay refus\u00e9** : garder le repli verre dessin\u00e9, ou ajouter une capture d\'arri\u00e8re-plan `MediaProjection` (opt-in explicite).','- **Flou derri\u00e8re l\'overlay** : ne pas r\u00e9introduire `FLAG_BLUR_BEHIND` (flou \u00e9cran entier sur Android). Le verre AGSL/Canvas suffit ; une capture `MediaProjection` (opt-in) serait la seule alternative si un vrai flou local est exig\u00e9.')
+open(p,'w').write(s)
+
+# ---------------- captures LISEZMOI ----------------
+p='docs/captures/LISEZMOI.md'
+s=open(p).read()
+s=s.replace('attach\u00e9es \u00e0 la release `v1.0.2`','attach\u00e9es \u00e0 la release `v1.0.3`')
+s=s.replace('''`blurEnabled = false` : le flou d'arri\u00e8re-plan syst\u00e8me et le shader AGSL (r\u00e9fraction, dispersion, Fresnel,
+grain) ne sont donc pas visibles.''','''`blurEnabled = false` : ni flou d'arri\u00e8re-plan syst\u00e8me (supprim\u00e9 en v1.0.3) ni shader AGSL (r\u00e9fraction, dispersion, Fresnel,
+grain) ne sont visibles dans ces rendus JVM.''')
+open(p,'w').write(s)
+print("docs ok")
