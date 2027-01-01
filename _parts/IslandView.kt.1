@@ -1,0 +1,425 @@
+package com.hugo.redmagicisland.overlay
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.view.MotionEvent
+import android.view.View
+import androidx.core.content.ContextCompat
+import androidx.annotation.RequiresApi
+import androidx.dynamicanimation.animation.FloatPropertyCompat
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
+import com.hugo.redmagicisland.R
+import com.hugo.redmagicisland.core.IslandState
+import com.hugo.redmagicisland.core.MediaState
+import com.hugo.redmagicisland.core.RingerMode
+import com.hugo.redmagicisland.core.StatusSnapshot
+import com.hugo.redmagicisland.data.MediaCommand
+
+/**
+ * L'île elle-même : une vue unique, dessinée au Canvas en accélération matérielle,
+ * sur laquelle on applique le shader AGSL [GLASS_AGSL] (API 33+).
+ *
+ * En mode overlay (service) : la vue remplit la fenêtre = rectangle de l'île + marge d'ombre.
+ * En mode aperçu (activité de réglages) : la vue est posée sur un fond sombre et dessine un état fixé.
+ */
+class IslandView(context: Context) : View(context) {
+
+    interface Host {
+        /** Taille de fenêtre souhaitée (px) pour la forme courante, rayon de flou système, avancement 0..1. */
+        fun onIslandGeometry(windowW: Int, windowH: Int, blurRadiusPx: Int, expansion: Float)
+        fun onTap()
+        fun onCollapse()
+        fun onCommand(cmd: MediaCommand, seekFraction: Float?)
+        fun onSwitchView()
+    }
+
+    var host: Host? = null
+
+    // ---------------------------------------------------------------- données
+    var snapshot: StatusSnapshot = StatusSnapshot()
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var media: MediaState = MediaState()
+        set(v) { if (field != v) { field = v; invalidate() } }
+
+    /**
+     * Ancien réglage de flou d'arrière-plan système. Toujours false : l'appli n'utilise plus
+     * FLAG_BLUR_BEHIND (qui floute tout l'écran) ; le verre est dessiné par le shader AGSL.
+     */
+    var blurEnabled: Boolean = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+
+    // ---------------------------------------------------------------- mode aperçu (dans l'appli)
+    var previewMode: Boolean = false
+        set(v) { field = v; invalidate() }
+    var previewState: IslandState = IslandState.COLLAPSED
+    var previewExpansion: Float = 0f
+    var previewMediaPlaying: Boolean = true
+
+    // ---------------------------------------------------------------- géométrie (px)
+    private val d = resources.displayMetrics.density
+    private fun dp(v: Float): Float = v * d
+
+    private val collapsedW = dp(110f)
+    private val collapsedH = dp(34f)
+    private val pad = dp(8f)
+    private val shadowSoft = dp(11f)
+    private val bandPx = dp(15f)
+
+    /** Largeur cible de l'île étirée (écran moins les marges), fournie par le service. */
+    var expandedWidthPx: Float = 0f
+
+    var state: IslandState = IslandState.COLLAPSED
+        private set
+    private var drawnState: IslandState = IslandState.COLLAPSED
+    var expansion: Float = 0f
+        private set
+
+    val isExpandedTarget: Boolean get() = state != IslandState.COLLAPSED
+
+    // ---------------------------------------------------------------- animation ressort
+    private val expansionProp = object : FloatPropertyCompat<IslandView>("expansion") {
+        override fun getValue(v: IslandView): Float = v.expansion
+        override fun setValue(v: IslandView, value: Float) = v.applyExpansion(value)
+    }
+    private var spring: SpringAnimation? = null
+
+    /** Avancement 0..1 du reflet directionnel, suit l'extension avec un léger retard. */
+    private var sheen = -0.25f
+    private var sheenAnim: SpringAnimation? = null
+    private val sheenProp = object : FloatPropertyCompat<IslandView>("sheen") {
+        override fun getValue(v: IslandView): Float = v.sheen
+        override fun setValue(v: IslandView, value: Float) { v.sheen = value; v.refreshGlassEffect(); v.invalidate() }
+    }
+
+    // ---------------------------------------------------------------- shader
+    private var glassShader: RuntimeShader? = null
+    private var shaderChecked = false
+    private var shaderOk = false
+    /** Dernières valeurs d'uniformes réellement posées dans le RenderEffect (copie à la création). */
+    private var lastGlassUniforms: FloatArray? = null
+    private var glassEffectInstalled = false
+    /** Permet aux captures JVM (sans moteur graphique matériel) de forcer le rendu Canvas. */
+    var shaderEnabled: Boolean = true
+
+    // ---------------------------------------------------------------- pinceaux
+    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val gradPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1.1f) }
+    private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(0.9f) }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.LEFT }
+    private val timePaint = textPaint.styled(ownTypeface(Typeface.BOLD), dp(13.5f), "tnum")
+    private val smallBoldPaint = textPaint.styled(ownTypeface(Typeface.BOLD), dp(10.5f), "tnum")
+    private val titlePaint = textPaint.styled(ownTypeface(Typeface.BOLD), dp(15f), null)
+    private val artistPaint = textPaint.styled(ownTypeface(Typeface.NORMAL), dp(12.5f), null).apply { color = 0xFFE8ECF4.toInt() }
+
+    private fun Paint.styled(tf: Typeface, size: Float, features: String?): Paint {
+        val p = Paint(this)
+        p.typeface = tf
+        p.textSize = size
+        p.color = Color.WHITE
+        if (features != null) p.fontFeatureSettings = features
+        p.textAlign = Paint.Align.LEFT
+        return p
+    }
+
+    private val path = Path()
+    private val islandRect = RectF()
+    private var islandRadius = 0f
+    private val iconCache = HashMap<Int, Drawable>()
+    private val hitRects = HashMap<String, RectF>()
+    private val tmpRect = RectF()
+    private val bmpRect = RectF()
+
+    private fun ownTypeface(style: Int): Typeface = Typeface.create("sans-serif", style)
+
+
+    // ================================================================ API publique
+
+    fun setState(newState: IslandState, animate: Boolean = true) {
+        if (newState != IslandState.COLLAPSED) {
+            drawnState = newState
+            resetHitRects()
+            hitRects.clear()
+        }
+        state = newState
+        val target = if (newState == IslandState.COLLAPSED) 0f else 1f
+        if (!animate) {
+            spring?.cancel(); sheenAnim?.cancel()
+            sheen = if (target == 0f) -0.25f else 1.25f
+            applyExpansion(target)
+            return
+        }
+        sheenAnim?.cancel()
+        sheenAnim = SpringAnimation(this, sheenProp, if (target == 0f) -0.25f else 1.25f).apply {
+            spring = SpringForce(if (target == 0f) -0.25f else 1.25f).apply {
+                stiffness = 220f
+                dampingRatio = 0.9f
+            }
+            start()
+        }
+        spring?.cancel()
+        spring = SpringAnimation(this, expansionProp, target).apply {
+            spring = SpringForce(target).apply {
+                stiffness = 520f
+                dampingRatio = 0.78f
+            }
+            minimumVisibleChange = 0.0004f
+            start()
+        }
+    }
+
+    /** Rafraîchit l'affichage quand seules les données changent (heure, vitesse, progression…). */
+    fun refreshData() {
+        refreshGlassEffect()
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        refreshGlassEffect()
+    }
+
+    /** Recalcule la géométrie après une rotation ou un changement de résolution. */
+    fun relayout() {
+        if (previewMode) { invalidate(); return }
+        if (state == IslandState.COLLAPSED) expansion = 0f
+        applyExpansion(expansion)
+    }
+
+    private fun applyExpansion(v: Float) {
+        expansion = v.coerceIn(-0.03f, 1.07f)
+        if (previewMode) { invalidate(); return }
+        val w = lerp(collapsedW, expandedWidthPx, expansion)
+        val h = lerp(collapsedH, if (drawnState == IslandState.MEDIA) dp(94f) else dp(42f), expansion)
+        val winW = (w + 2 * pad).toInt().coerceAtLeast(1)
+        val winH = (h + 2 * pad).toInt().coerceAtLeast(1)
+        // Aucun rayon de flou système n'est transmis : le flou derrière une fenêtre est global sur Android.
+        host?.onIslandGeometry(winW, winH, 0, expansion)
+        refreshGlassEffect()
+        invalidate()
+    }
+
+    private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+    private fun computeIslandRect(): RectF {
+        if (previewMode) {
+            val targetW = (width - dp(22f)).coerceAtLeast(collapsedW)
+            val targetH = if (previewState == IslandState.MEDIA) dp(94f) else dp(42f)
+            val w = lerp(collapsedW, targetW, previewExpansion)
+            val h = lerp(collapsedH, targetH, previewExpansion)
+            val left = (width - w) / 2f
+            val top = dp(6f)
+            islandRect.set(left, top, left + w, top + h)
+            islandRadius = h / 2f
+            return islandRect
+        }
+        val w = width - 2 * pad
+        val h = height - 2 * pad
+        islandRect.set(pad, pad, pad + w, pad + h)
+        islandRadius = h / 2f
+        return islandRect
+    }
+
+    private fun effectiveExpansion(): Float = if (previewMode) previewExpansion else expansion
+    private fun effectiveDrawnState(): IslandState = if (previewMode) previewState else drawnState
+
+    // ================================================================ rendu
+
+    override fun onDraw(canvas: Canvas) {
+        val rect = computeIslandRect()
+        if (rect.width() <= 1f || rect.height() <= 1f) return
+        val e = effectiveExpansion().coerceAtLeast(0f)
+        val r = rect.height() / 2f
+        islandRadius = r
+
+        val shaderActive = ensureShaderReady()
+        if (shaderActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            applyGlassEffect(rect, r)
+        } else {
+            drawFallbackShadow(canvas, rect, r)
+        }
+
+        buildPath(rect, r)
+
+        // 1. Corps de verre : fond sombre translucide (laisse voir le flou système derrière) + dégradés
+        bodyPaint.color = if (blurEnabled) 0x3A0A0E16 else 0x9E0A0E16.toInt()
+        canvas.drawPath(path, bodyPaint)
+
+        gradPaint.shader = LinearGradient(
+            rect.left, rect.top, rect.left, rect.bottom,
+            intArrayOf(
+                0x38FFFFFF, 0x12FFFFFF, 0x08FFFFFF, 0x14FFFFFF, 0x16FFFFFF,
+            ),
+            floatArrayOf(0f, 0.28f, 0.55f, 0.82f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(path, gradPaint)
+
+        // Halo coloré très discret (donne de la matière au verre sur fond noir)
+        gradPaint.shader = RadialGradient(
+            rect.left + rect.width() * 0.22f, rect.top + rect.height() * 0.05f, rect.width() * 0.55f,
+            intArrayOf(0x225AC8FA.toInt(), 0x00000000), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(path, gradPaint)
+
+        // 2. Contenu (aucun détail quand l'île est repliée)
+        val contentT = ((e - 0.55f) / 0.37f).coerceIn(0f, 1f)
+        val miniT = ((0.80f - e) / 0.25f).coerceIn(0f, 1f)
+        canvas.save()
+        canvas.clipPath(path)
+        val saved = canvas.saveLayerAlpha(rect.left, rect.top, rect.right, rect.bottom, 255)
+        if (contentT > 0.01f && effectiveDrawnState() != IslandState.COLLAPSED) {
+            val a = (contentT * 255f).toInt()
+            when (effectiveDrawnState()) {
+                IslandState.STATUS -> drawStatusContent(canvas, rect, a, a < 255)
+                IslandState.MEDIA -> drawMediaContent(canvas, rect, a)
+                IslandState.COLLAPSED -> {}
+            }
+        }
+        if (miniT > 0.01f) {
+            val a = (miniT * 255f).toInt()
+            drawCollapsedContent(canvas, rect, a)
+        }
+        canvas.restoreToCount(saved)
+        canvas.restore()
+
+        // 3. Liserés (toujours dessinés : visibles même sans shader, le shader les renforce)
+        rimPaint.shader = LinearGradient(
+            rect.left, rect.top, rect.left, rect.bottom,
+            intArrayOf(0xE6FFFFFF.toInt(), 0x30FFFFFF, 0x18FFFFFF, 0x66FFFFFF),
+            floatArrayOf(0f, 0.35f, 0.7f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        tmpRect.set(rect.left + rimPaint.strokeWidth / 2f, rect.top + rimPaint.strokeWidth / 2f,
+            rect.right - rimPaint.strokeWidth / 2f, rect.bottom - rimPaint.strokeWidth / 2f)
+        canvas.drawRoundRect(tmpRect, tmpRect.height() / 2f, tmpRect.height() / 2f, rimPaint)
+
+        innerPaint.shader = LinearGradient(
+            rect.left, rect.top, rect.left, rect.top + rect.height() * 0.5f,
+            intArrayOf(0x99FFFFFF.toInt(), 0x00FFFFFF), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP,
+        )
+        val inset = dp(3f)
+        tmpRect.set(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
+        canvas.drawRoundRect(tmpRect, tmpRect.height() / 2f, tmpRect.height() / 2f, innerPaint)
+
+        // 4. Reflet directionnel en Canvas (utile si le shader AGSL n'est pas disponible)
+        if (!shaderOk) drawCanvasSheen(canvas, rect, r)
+    }
+
+    private fun buildPath(rect: RectF, r: Float) {
+        path.reset()
+        path.addRoundRect(rect, r, r, Path.Direction.CW)
+    }
+
+    private fun drawFallbackShadow(canvas: Canvas, rect: RectF, r: Float) {
+        fillPaint.shader = null
+        for (i in 5 downTo 1) {
+            val grow = dp(i * 1.8f)
+            tmpRect.set(rect.left - grow, rect.top - grow + dp(3f), rect.right + grow, rect.bottom + grow + dp(3f))
+            fillPaint.color = Color.argb((10 - i) * 4 + 6, 0, 0, 0)
+            canvas.drawRoundRect(tmpRect, r + grow, r + grow, fillPaint)
+        }
+    }
+
+    private fun drawCanvasSheen(canvas: Canvas, rect: RectF, r: Float) {
+        val cx = rect.left + (sheen.coerceIn(-0.3f, 1.3f) + 0.15f) * rect.width()
+        val half = rect.width() * 0.16f
+        canvas.save()
+        canvas.clipPath(path)
+        fillPaint.shader = LinearGradient(
+            cx - half, rect.top, cx + half, rect.bottom,
+            intArrayOf(0x00FFFFFF, 0x1FFFFFFF, 0x00FFFFFF), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(rect, fillPaint)
+        canvas.restore()
+        fillPaint.shader = null
+    }
+
+    // ================================================================ shader AGSL
+
+    /** Crée l'objet RuntimeShader (compilation GPU paresseuse). Ne pose AUCUN RenderEffect ici. */
+    private fun ensureShaderReady(): Boolean {
+        if (shaderChecked) return shaderOk
+        shaderChecked = true
+        if (!shaderEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) { shaderOk = false; return false }
+        try {
+            glassShader = RuntimeShader(GLASS_AGSL)
+            shaderOk = true
+        } catch (t: Throwable) {
+            // FRAGILE-OS: un shader AGSL refusé par le moteur graphique ne doit jamais faire planter l'île.
+            glassShader = null
+            shaderOk = false
+            try { setRenderEffect(null) } catch (_: Throwable) {}
+        }
+        return shaderOk
+    }
+
+    /**
+     * Met à jour les uniformes puis RECRÉE le RenderEffect et le réinstalle.
+     *
+     * Cause réelle de l'île invisible en v1.0.2 : Android copie les uniformes du RuntimeShader au
+     * moment de RenderEffect.createRuntimeShaderEffect(). L'ancien code créait l'effet AVANT de poser
+     * les uniformes (tous à zéro : center/halfSize/radius/band/shadow = 0) puis ne faisait que
+     * setFloatUniform : l'effet gardait le instantané zéro et le shader renvoyait du transparent.
+     * Il faut donc recréer l'effet après chaque changement d'uniformes.
+     */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun applyGlassEffect(rect: RectF, r: Float) {
+        val rs = glassShader ?: return
+        val u = floatArrayOf(
+            rect.centerX(), rect.centerY(), rect.width() / 2f, rect.height() / 2f,
+            r, sheen, 0.6f, bandPx, shadowSoft,
+        )
+        val prev = lastGlassUniforms
+        if (glassEffectInstalled && prev != null && prev.contentEquals(u)) return
+        try {
+            rs.setFloatUniform("center", u[0], u[1])
+            rs.setFloatUniform("halfSize", u[2], u[3])
+            rs.setFloatUniform("radius", u[4])
+            rs.setFloatUniform("sheen", u[5])
+            rs.setFloatUniform("grain", u[6])
+            rs.setFloatUniform("band", u[7])
+            rs.setFloatUniform("shadow", u[8])
+            setRenderEffect(RenderEffect.createRuntimeShaderEffect(rs, "content"))
+            lastGlassUniforms = u
+            glassEffectInstalled = true
+        } catch (t: Throwable) {
+            // FRAGILE-OS: shader refusé → verre Canvas sans réfraction, jamais d'écran vide.
+            try { setRenderEffect(null) } catch (_: Throwable) {}
+            glassShader = null
+            shaderOk = false
+            glassEffectInstalled = false
+        }
+    }
+
+    /** Recalcule l'effet de verre hors dessin (taille, géométrie, reflet, données). */
+    private fun refreshGlassEffect() {
+        if (!shaderEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (!ensureShaderReady()) return
+        if (width <= 0 || height <= 0) return
+        val rect = computeIslandRect()
+        if (rect.width() <= 1f || rect.height() <= 1f) return
+        applyGlassEffect(rect, rect.height() / 2f)
+    }
+
