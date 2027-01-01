@@ -47,10 +47,13 @@ import kotlin.math.sin
 /**
  * L'île v1.3.0 : Dynamic Island façon Apple, corrigée après la vidéo test de la v1.2.0.
  *
- * - UNE seule fenêtre plein largeur, posée à y = 0 (jamais hors écran), hauteur dynamique.
- * - La vraie rangée système est masquée par une bande noire opaque et la rangée est REDESSINÉE
- *   autour de l'île avec les vraies données : à gauche l'heure puis les icônes de notifications,
- *   à droite les icônes (Wi-Fi, signal, débit, Bluetooth) puis la batterie. Rien n'est recouvert.
+ * - DEUX fenêtres depuis la v1.3.0 : (1) une fenêtre « bande » non tactile (`bandOnly`), pleine
+ *   largeur, hauteur `bandOffsetPx`, noire opaque, posée à y = 0, qui masque la vraie rangée
+ *   système et la redessine ; (2) la fenêtre « île » (`bandOnly = false`), de la taille de la forme
+ *   + 8 dp de marge, centrée, y = 0 en accessibilité (jamais hors écran).
+ * - La rangée est REDESSINÉE autour de l'île avec les vraies données : à gauche l'heure, le
+ *   144 Hz puis les icônes de notifications ; à droite le débit, le Bluetooth, le Wi-Fi, le signal
+ *   puis la batterie. Rien n'est recouvert (place réservée mise à jour à chaque image du ressort).
  * - La pilule s'étire en douceur (ressort avec léger dépassement) vers la carte, qui s'ouvre SOUS
  *   la rangée d'état pour laisser l'heure et la batterie visibles en permanence.
  * - La pilule repliée montre l'activité en cours : pochette + onde animée (musique), glyphe + valeur
@@ -195,7 +198,9 @@ class IslandView(context: Context) : View(context) {
         override fun getValue(v: IslandView): Float = v.secondPresence
         override fun setValue(v: IslandView, value: Float) {
             v.secondPresence = value.coerceIn(0f, 1.2f)
-            if (!previewMode) v.invalidate()
+            // En mode réel la fenêtre de l'île et la place réservée dans la bande dépendent du
+            // cercle : il faut repasser par la géométrie à CHAQUE image du ressort de présence.
+            if (!previewMode) v.applyExpansion(v.expansion) else v.invalidate()
         }
     }
     private var presenceSpring: SpringAnimation? = null
@@ -247,6 +252,8 @@ class IslandView(context: Context) : View(context) {
     private var circleRect: RectF? = null
     private var statusLeftRect: RectF? = null
     private var statusRightRect: RectF? = null
+    private var statusLeftIds: List<String> = emptyList()
+    private var statusRightIds: List<String> = emptyList()
     private var cachedAccentFilter: ColorFilter? = null
     private var cachedAccentColor: Int = 0
 
@@ -332,7 +339,7 @@ class IslandView(context: Context) : View(context) {
         presenceSpring = null
         if (!animate || !isAttachedToWindow) {
             secondPresence = target
-            invalidate()
+            if (!previewMode) applyExpansion(expansion) else invalidate()
             return
         }
         presenceSpring = SpringAnimation(this, presenceProp, target).apply {
@@ -429,7 +436,8 @@ class IslandView(context: Context) : View(context) {
 
     /**
      * Géométrie complète, toujours DANS l'écran :
-     * - fenêtre plein largeur à y = 0, hauteur = max(bande + marge, bas de la forme + ombre) ;
+     * - fenêtre « bande » : plein largeur (drawBand), hauteur de bande ; fenêtre « île » : largeur
+     *   de la forme + 2 marges, centrée, hauteur = max(bande + marge, bas de la forme + ombre) ;
      * - pilule centrée dans la bande ; carte 350 dp qui s'ouvre sous la rangée d'état (top >= bas
      *   des icônes + 1 dp) ; pendant l'ouverture, la largeur ne dépasse la place libre qu'une fois
      *   la forme descendue sous la rangée : aucune icône n'est jamais recouverte.
@@ -550,6 +558,9 @@ class IslandView(context: Context) : View(context) {
     /** Bornes dessinées des groupes gauche / droite de la rangée d'état (dernier dessin). */
     fun currentStatusBounds(): Pair<RectF?, RectF?> =
         statusLeftRect?.let { RectF(it) } to statusRightRect?.let { RectF(it) }
+
+    /** Identifiants des emplacements réellement dessinés dans la rangée (gauche, droite). */
+    fun currentStatusIds(): Pair<List<String>, List<String>> = statusLeftIds to statusRightIds
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
@@ -706,34 +717,36 @@ class IslandView(context: Context) : View(context) {
         val right = ArrayList<StatusSlot>()
         val s = snapshot
         val time = s.time.orEmpty()
-        if (time.isNotBlank()) left.add(StatusSlot("time", measure(time, 14.5f, true, tabular = true), 100, time))
+        if (time.isNotBlank()) left.add(StatusSlot("time", measure(time, 13.5f, true, tabular = true), 100, time))
         if (!s.refreshRate.isNullOrBlank()) {
+            // Priorité au-dessus des glyphes : sur la capture test (22:48, 3 icônes, 144Hz) le
+            // 144Hz reste visible comme sur la vraie barre, les glyphes qui ne tiennent plus cèdent la place.
             val r = s.refreshRate!!
-            left.add(StatusSlot("refresh", measure(r, 10.5f, false, medium = true, tabular = true) + dp(2f), 74, r))
+            left.add(StatusSlot("refresh", measure(r, 9.5f, false, medium = true, tabular = true) + dp(1.2f), 92, r))
         }
         var gi = 0
         for (g in s.notifGlyphs) {
             if (gi >= 3) break
             if (g.drawable == null) continue
-            left.add(StatusSlot("glyph$gi", dp(17f * sc), 80 - gi, glyph = g.drawable))
+            left.add(StatusSlot("glyph$gi", dp(14f * sc), 80 - gi, glyph = g.drawable))
             gi++
         }
         if (s.notifOverflow > 0 && gi > 0) {
             val t = "+${s.notifOverflow}"
             left.add(StatusSlot("overflow", measure(t, 10.5f, true), 70, t))
         }
-        if (s.bluetooth) right.add(StatusSlot("bt", dp(13f * sc), 60))
+        if (s.bluetooth) right.add(StatusSlot("bt", dp(10f * sc), 89))
         if (!s.netSpeed.isNullOrBlank()) {
             // Vitesse sur deux lignes comme la vraie barre (« 83.4 » au-dessus de « KB/s ») : compacte.
             val sp = s.netSpeed!!.trim()
             val parts = sp.split(Regex("\\s+"), limit = 2)
-            val w = if (parts.size == 2) maxOf(measure(parts[0], 8.6f, true, tabular = true), measure(parts[1], 7.4f, true)) + dp(3f * sc)
-            else minOf(measure(sp, 8.8f, true), dp(60f * sc))
+            val w = if (parts.size == 2) maxOf(measure(parts[0], 7.8f, true, tabular = true), measure(parts[1], 6.6f, true)) + dp(1.5f * sc)
+            else minOf(measure(sp, 8.0f, true), dp(60f * sc))
             right.add(StatusSlot("speed", w, 86, sp))
         }
-        if (s.wifi) right.add(StatusSlot("wifi", dp(18f * sc), 90))
-        if (s.signalBars != null) right.add(StatusSlot("signal", dp(18f * sc), 88))
-        right.add(StatusSlot("battery", dp(29f * sc), 100))
+        if (s.wifi) right.add(StatusSlot("wifi", dp(14f * sc), 90))
+        if (s.signalBars != null) right.add(StatusSlot("signal", dp(14f * sc), 88))
+        right.add(StatusSlot("battery", dp(21.5f * sc), 100))
         return left to right
     }
 
@@ -747,14 +760,16 @@ class IslandView(context: Context) : View(context) {
     private fun drawStatusRow(canvas: Canvas, geo: Geo) {
         val sc = sizeScale
         val cy = geo.bandH / 2f
-        val sidePad = dp(14f * sc)
-        val innerGap = dp(5f * sc)
+        val sidePad = dp(8f * sc)
+        val innerGap = dp(3f * sc)
         val slotW = if (rowReservationActive) reservedWidthPx
             else dp(120f * sc) + if (activities.size > 1) shapeGap + dp(34f * sc) else 0f
         val avail = ((geo.windowW - slotW) / 2f - sidePad - dp(4f * sc)).coerceAtLeast(0f)
         val (leftSlots, rightSlots) = buildStatusSlots()
         val leftFit = fitSlots(leftSlots, avail, innerGap)
         val rightFit = fitSlots(rightSlots, avail, innerGap)
+        statusLeftIds = leftFit.map { it.id }
+        statusRightIds = rightFit.map { it.id }
         statusLeftRect = null
         statusRightRect = null
         val halfH = dp(10f * sc)
@@ -762,10 +777,10 @@ class IslandView(context: Context) : View(context) {
         for (slot in leftFit) {
             val r = RectF(x, cy - halfH, x + slot.width, cy + halfH)
             when (slot.id) {
-                "time" -> drawText(canvas, slot.text, x, baseline(14.5f, cy), 14.5f, true, white, 255, Paint.Align.LEFT, tabular = true)
-                "refresh" -> drawText(canvas, slot.text, x, baseline(10.5f, cy), 10.5f, false, 0xE6FFFFFF.toInt(), 235, Paint.Align.LEFT, tabular = true, medium = true)
-                "overflow" -> drawText(canvas, slot.text, x + slot.width, baseline(10.5f, cy), 10.5f, true, white, 255, Paint.Align.RIGHT)
-                else -> slot.glyph?.let { drawDrawable(canvas, it, r.centerX(), cy, dp(16f * sc), white, 255) }
+                "time" -> drawText(canvas, slot.text, x, baseline(13.5f, cy), 13.5f, true, white, 255, Paint.Align.LEFT, tabular = true)
+                "refresh" -> drawText(canvas, slot.text, x, baseline(9.5f, cy), 9.5f, false, 0xE6FFFFFF.toInt(), 235, Paint.Align.LEFT, tabular = true, medium = true)
+                "overflow" -> drawText(canvas, slot.text, x + slot.width, baseline(9.5f, cy), 9.5f, true, white, 255, Paint.Align.RIGHT)
+                else -> slot.glyph?.let { drawDrawable(canvas, it, r.centerX(), cy, dp(13.5f * sc), white, 255) }
             }
             statusLeftRect = unionRect(statusLeftRect, r)
             x += slot.width + innerGap
@@ -791,26 +806,26 @@ class IslandView(context: Context) : View(context) {
         val sc = sizeScale
         when (slot.id) {
             "battery" -> drawBatteryIcon(canvas, r.left, cy, sc)
-            "wifi" -> drawWifiIcon(canvas, r.centerX(), cy, dp(17f * sc), white)
-            "signal" -> drawSignalBars(canvas, r.left, cy, dp(17f * sc), snapshot.signalBars ?: 0, white)
+            "wifi" -> drawWifiIcon(canvas, r.centerX(), cy, dp(14f * sc), white)
+            "signal" -> drawSignalBars(canvas, r.left, cy, dp(13.5f * sc), snapshot.signalBars ?: 0, white)
             "speed" -> {
                 val parts = slot.text.trim().split(Regex("\\s+"), limit = 2)
                 if (parts.size == 2) {
-                    drawText(canvas, parts[0], r.right, baseline(8.6f, cy - dp(4.6f * sc)), 8.6f, true, white, 245, Paint.Align.RIGHT, tabular = true, maxWidth = r.width() + 1f)
-                    drawText(canvas, parts[1], r.right, baseline(7.4f, cy + dp(5.2f * sc)), 7.4f, true, 0xE6FFFFFF.toInt(), 235, Paint.Align.RIGHT, maxWidth = r.width() + 1f)
+                    drawText(canvas, parts[0], r.right, baseline(7.8f, cy - dp(4.0f * sc)), 7.8f, true, white, 245, Paint.Align.RIGHT, tabular = true, maxWidth = r.width() + 1f)
+                    drawText(canvas, parts[1], r.right, baseline(6.6f, cy + dp(4.6f * sc)), 6.6f, true, 0xE6FFFFFF.toInt(), 235, Paint.Align.RIGHT, maxWidth = r.width() + 1f)
                 } else {
-                    drawText(canvas, slot.text, r.right, baseline(8.8f, cy), 8.8f, true, white, 240, Paint.Align.RIGHT, tabular = true, maxWidth = r.width() + 1f)
+                    drawText(canvas, slot.text, r.right, baseline(8.0f, cy), 8.0f, true, white, 240, Paint.Align.RIGHT, tabular = true, maxWidth = r.width() + 1f)
                 }
             }
-            "bt" -> drawBluetoothIcon(canvas, r.centerX(), cy, dp(12f * sc), white)
+            "bt" -> drawBluetoothIcon(canvas, r.centerX(), cy, dp(10f * sc), white)
         }
     }
 
     private fun drawBatteryIcon(canvas: Canvas, left: Float, cy: Float, sc: Float) {
-        val batW = dp(25f * sc)
-        val batH = dp(12.5f * sc)
-        val radius = dp(3.6f * sc)
-        val sw = dp(1.3f * sc)
+        val batW = dp(19.5f * sc)
+        val batH = dp(11f * sc)
+        val radius = dp(3.2f * sc)
+        val sw = dp(1.2f * sc)
         strokePaint.color = white
         strokePaint.strokeWidth = sw
         batteryRect.set(left + sw / 2f, cy - batH / 2f + sw / 2f, left + batW - sw / 2f, cy + batH / 2f - sw / 2f)
@@ -837,7 +852,7 @@ class IslandView(context: Context) : View(context) {
                 canvas.drawRoundRect(batteryRect, dp(1.6f * sc), dp(1.6f * sc), fillPaint)
             }
             drawText(
-                canvas, p.toString(), left + batW / 2f, baseline(9.2f, cy), 9.2f, true,
+                canvas, p.toString(), left + batW / 2f, baseline(8.0f, cy), 8.0f, true,
                 if (p >= 55) Color.BLACK else white, 255, Paint.Align.CENTER, tabular = true,
             )
         }
@@ -1795,7 +1810,6 @@ class IslandView(context: Context) : View(context) {
 
     // ================================================================ animation
 
-    private var lastAnimAt = 0L
     private var frameScheduled = false
 
     private fun swapProgress(): Float {
@@ -1827,7 +1841,11 @@ class IslandView(context: Context) : View(context) {
         return true
     }
 
-    /** ~60 i/s uniquement si une onde tourne ou si un échange est en cours ; rien au repos. */
+    /**
+     * Une image par rafraîchissement VSYNC (`postInvalidateOnAnimation`) uniquement si une onde
+     * tourne ou si un échange est en cours ; rien au repos. Pas de minuterie 16 ms : sur un écran
+     * 120/144 Hz la boucle suit le rythme de l'écran (l'onde est calculée depuis l'horloge).
+     */
     private fun scheduleFramesIfNeeded(primary: LiveActivity?) {
         if (previewMode || !isAttachedToWindow) return
         if (frameScheduled) return
@@ -1835,14 +1853,7 @@ class IslandView(context: Context) : View(context) {
         val swapping = swapActive && swapProgress() < 1f
         if (!wave && !swapping) return
         frameScheduled = true
-        val now = SystemClock.uptimeMillis()
-        val wait = 16L - (now - lastAnimAt)
-        if (wait > 0L) {
-            postInvalidateDelayed(wait)
-        } else {
-            lastAnimAt = now
-            postInvalidateOnAnimation()
-        }
+        postInvalidateOnAnimation()
     }
 
     // ================================================================ tactile

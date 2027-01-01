@@ -2,8 +2,11 @@
 
 ## v1.3.0 (dossier `v1.3.0/`) — 36 images
 
-Rendus JVM du vrai `IslandView` (Robolectric NATIVE, Skia) à la taille réelle du RedMagic 11 Pro :
-**1216 × 760 px, 520 dpi, barre 107 px**. Chaque scène superpose : un fond d'appli **clair** ou **noir**,
+Rendus JVM du vrai `IslandView` (Robolectric NATIVE, Skia) de la **bande supérieure** de l'écran du RedMagic 11 Pro :
+**1216 × 760 px (sur un écran 1216 × 2688), 520 dpi, barre 107 px**. Ce ne sont pas des captures du téléphone.
+La rangée redessinée gauche/droite s'adapte par priorité : heure + 144Hz + 2 icônes + tout à droite en pilule seule ;
+heure + 144Hz + 1 icône + tout à droite avec deux activités ; pendant le morphing seuls heure et batterie restent.
+Chaque scène superpose : un fond d'appli **clair** ou **noir**,
 une **fausse rangée système réelle** (19:12 144Hz 48) dessinée derrière, les icônes d'applis de l'accueil
 sous l'île, puis la **bande noire opaque + rangée redessinée** et l'île dessinées par `IslandView`.
 La fausse rangée réelle disparaît entièrement sous la bande (preuve pixel : aucun pixel du fond dans

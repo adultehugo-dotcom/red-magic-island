@@ -323,6 +323,20 @@ class IslandScreenshotTest {
             }
             assertTrue("heure non dessinée (e=$e)", brightPixels(bmp, left) > 20)
             assertTrue("icônes/batterie droites non dessinées (e=$e)", brightPixels(bmp, right) > 20)
+            val (leftIds, rightIds) = v.currentStatusIds()
+            // Heure et batterie toujours présentes, à toutes les étapes.
+            assertTrue("heure absente de la rangée (e=$e) : $leftIds", leftIds.contains("time"))
+            assertTrue("batterie absente de la rangée (e=$e) : $rightIds", rightIds.contains("battery"))
+            // États stables (pilule repliée e=0, carte ouverte e>=1) : rangée complète avec 144 Hz,
+            // débit, Bluetooth, Wi-Fi, signal et au moins un glyphe d'application.
+            if (e == 0f || e >= 1f) {
+                assertTrue("144Hz absent de la rangée (e=$e) : $leftIds", leftIds.contains("refresh"))
+                assertTrue("aucun glyphe d'application (e=$e) : $leftIds", leftIds.any { it.startsWith("glyph") })
+                assertTrue("débit absent de la rangée (e=$e) : $rightIds", rightIds.contains("speed"))
+                assertTrue("Wi-Fi absent de la rangée (e=$e) : $rightIds", rightIds.contains("wifi"))
+                assertTrue("signal absent de la rangée (e=$e) : $rightIds", rightIds.contains("signal"))
+                assertTrue("Bluetooth absent de la rangée (e=$e) : $rightIds", rightIds.contains("bt"))
+            }
             assertTrue("carte au-dessus de la rangée (e=$e) : card.top=${card.top} rowBottom=$rowBottom", card.top >= rowBottom)
         }
     }
@@ -388,6 +402,28 @@ class IslandScreenshotTest {
         assertTrue("bas de carte hors fenêtre : ${card.bottom} > $winH2", card.bottom <= winH2)
         assertTrue("carte trop large : ${card.width()}", card.width() <= 350f * d + 2f)
         assertTrue("carte ne s'ouvre pas sous la bande (104 px) : ${card.top}", card.top >= 104f * 1f)
+
+        // Point 10 / présence du cercle : en mode réel, quand une 2ᵉ activité arrive sur la pilule
+        // repliée, la fenêtre et la place réservée dans la bande doivent grandir TOUT DE SUITE
+        // (sinon le cercle est rogné hors fenêtre et la rangée reste trop comprimée).
+        v.setState(IslandState.COLLAPSED, animate = false)
+        v.draw(Canvas(Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)))
+        val wBefore = v.currentWindowWidthPx()
+        val hostBefore = host.lastW
+        val timer = LiveActivity(
+            id = "t:timer", kind = ActivityKind.TIMER, appLabel = "Horloge", title = "Minuteur", subtitle = "En cours",
+            timerCountDown = true, timerEndElapsedMs = android.os.SystemClock.elapsedRealtime() + 60_000L, compactText = "01:00",
+        )
+        v.activities = acts + timer
+        val wAfter = v.currentWindowWidthPx()
+        val circ2 = v.currentCircleRectPx()
+        assertTrue("fenêtre pas élargie à l'arrivée du 2ᵉ cercle : $wBefore → $wAfter", wAfter > wBefore + 20)
+        assertEquals("hôte non resynchronisé à l'arrivée du 2ᵉ cercle", wAfter.toDouble(), host.lastW.toDouble(), 1.0)
+        assertTrue("hôte pas élargi : $hostBefore → ${host.lastW}", host.lastW > hostBefore + 20)
+        assertNotNull("cercle absent en mode réel", circ2)
+        assertTrue("cercle hors fenêtre à droite : ${circ2!!.right} > $wAfter", circ2.right <= wAfter + 1f)
+        assertTrue("cercle hors fenêtre à gauche : ${circ2.left} < 0", circ2.left >= 0f)
+        assertEquals("largeur fenêtre = pilule + cercle + marges", wAfter.toDouble(), host.lastW.toDouble(), 1.0)
     }
 
     /** Point 5 + 4 : aucun rond gris vide à côté de la pilule ni dans les cartes ; repli net sinon. */

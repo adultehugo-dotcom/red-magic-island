@@ -16,8 +16,8 @@ Version **1.3.0 (versionCode 7)**, même package `com.hugo.redmagicisland`, mêm
 - **Plus de ronds gris** : pochette uniquement depuis `ALBUM_ART`/`ART` validé (≥ 64 px), plus de `DISPLAY_ICON` ; repli = glyphe net ou pastille sombre avec lettre blanche.
 - **Plein écran** : jamais de masquage pendant une activité (navigation, musique…), jamais quand le tiroir est ouvert, seulement après 2 mesures consécutives ; réapparition immédiate si une activité démarre.
 - **Diagnostic refait** : une ligne par module (libellé à gauche, badge d'état à droite, explication dessous) ; statuts « Non utilisé » / « Non vérifiable » au lieu de KO rouges pour les modes non utilisés.
-- **Animations Apple** : un seul ressort (170 / 0,78 → ~2 % de dépassement, ~0,42–0,5 s), morphing continu, fondu croisé du contenu, échange d'activités par glissement, cercle à ressort, repli identique par glissement haut ou tap extérieur, onde ~60 i/s seulement si nécessaire.
-- **Captures** : 36 images dans `docs/captures/v1.3.0/` (3 thèmes × fond clair/noir × pilule/carte/deux, cas clés, planches d'animation, avant/après).
+- **Animations Apple** : un seul ressort (170 / 0,78 → ~2 % de dépassement, ~0,42–0,5 s), morphing continu, fondu croisé du contenu, échange d'activités par glissement, cercle à ressort, repli identique par glissement haut ou tap extérieur, onde à une image par VSYNC (suit l'écran 120/144 Hz) seulement si nécessaire.
+- **Captures** : 36 images dans `docs/captures/v1.3.0/` (3 thèmes × fond clair/noir × pilule/carte/deux, cas clés, planches d'animation, avant/après). Ce sont des rendus JVM de la **bande supérieure** (1216 × 760 px sur un écran 1216 × 2688), **pas des captures du téléphone**.
 
 ## Nouveauté v1.2.0 — Île iPhone (transparence autour), Live Activities, gestes
 

@@ -1163,8 +1163,9 @@ class IslandService : Service(), IslandView.Host {
     override fun onIslandGeometry(windowW: Int, windowH: Int, blurRadiusPx: Int, expansion: Float) {
         val v = view ?: return
         val p = islandParams ?: return
-        // v1.3.0 : la fenêtre est toujours plein largeur, posée à y = 0 au-dessus de la barre réelle
-        // (ou sous la barre en repli), et sa hauteur suit la forme. Jamais de y négatif.
+        // v1.3.0 : fenêtre « île » de la largeur de la forme + 8 dp de marge (centrée par le
+        // WindowManager), posée à y = 0 au-dessus de la barre réelle (ou sous la barre en repli),
+        // hauteur = max(bande, bas de la forme). Jamais de y négatif. La bande est une autre fenêtre.
         val over = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && !forceBelowStatusBar
         val wantY = if (over) 0 else statusBarHeightPx + dp(4f)
         val wantW = if (windowW > 0) windowW else dp(140f)
