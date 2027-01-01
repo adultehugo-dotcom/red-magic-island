@@ -338,7 +338,15 @@ object OverlayAttachedModule : IslandModule<Boolean> {
         if (live && p.windowLive && p.attached && p.shown && p.windowVisibility == 0 && p.windowType != "aucune") {
             return ModuleState.Ok(true, "${p.windowType} — ${p.placement}")
         }
-        if (!Prefs.islandEnabled && !live) return ModuleState.Ko("île désactivée (aucune fenêtre)")
+        if (p.probeIslandSeen && !live) {
+            // La sonde du service d'accessibilité voit une fenêtre 'RedMagicIsland' : jamais « aucune fenêtre ».
+            val why = p.lastRemoveError?.lineSequence()?.firstOrNull()
+            return ModuleState.Ko(
+                "fenêtre 'RedMagicIsland' encore vue par l'accessibilité (couche ${p.islandLayer ?: "?"}) — " +
+                    (why ?: "retrait non confirmé")
+            )
+        }
+        if (!Prefs.islandEnabled && !live && p.windowType == "aucune") return ModuleState.Ko("île désactivée (aucune fenêtre)")
         if (!live) {
             p.lastError?.let { return ModuleState.Ko("non affichée : $it") }
             if (!p.attached) return ModuleState.Ko("non attachée (service ${if (IslandService.isRunning) "lancé" else "arrêté"})")
@@ -362,6 +370,8 @@ object AccessibilityOverlayModule : IslandModule<Boolean> {
                     p.aboveStatusBar == true -> ModuleState.Ok(true, "connecté — fenêtre au-dessus de la barre d'état (couche ${p.islandLayer} > ${p.statusBarLayer})")
                     p.windowType.startsWith("TYPE_ACCESSIBILITY_OVERLAY") ->
                         ModuleState.Ok(true, "connecté — fenêtre TYPE_ACCESSIBILITY_OVERLAY, ordre des couches non vérifié")
+                    p.probeIslandSeen ->
+                        ModuleState.Ok(true, "connecté — fenêtre d'île vue par l'accessibilité (couche ${p.islandLayer ?: "?"}), type non suivi par le service")
                     else -> ModuleState.Ko("connecté — mais aucune fenêtre d'accessibilité affichée (${p.placement})")
                 }
             }
@@ -381,7 +391,9 @@ object BlurModule : IslandModule<Boolean> {
         val wm = ctx.getSystemService(WindowManager::class.java)
             ?: return ModuleState.Ko("WindowManager absent")
         val enabled = wm.isCrossWindowBlurEnabled
-        return if (enabled) ModuleState.Ok(true, "actif") else ModuleState.Ok(false, "désactivé par le système (repli verre dessiné)")
+        // Le flou système n'est plus utilisé du tout : sur Android il floute tout l'écran derrière une fenêtre d'overlay.
+        return if (enabled) ModuleState.Ok(true, "disponible (non utilisé : verre dessiné par l'AGSL)")
+        else ModuleState.Ok(false, "désactivé par le système (verre dessiné par l'AGSL)")
     }
 }
 

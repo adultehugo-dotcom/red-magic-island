@@ -4,12 +4,15 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
@@ -19,8 +22,8 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
-import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.annotation.RequiresApi
 import androidx.dynamicanimation.animation.FloatPropertyCompat
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -57,8 +60,11 @@ class IslandView(context: Context) : View(context) {
     var media: MediaState = MediaState()
         set(v) { if (field != v) { field = v; invalidate() } }
 
-    /** Flou d'arrière-plan système actif : le verre devient plus transparent et laisse voir le flou réel. */
-    var blurEnabled: Boolean = true
+    /**
+     * Ancien réglage de flou d'arrière-plan système. Toujours false : l'appli n'utilise plus
+     * FLAG_BLUR_BEHIND (qui floute tout l'écran) ; le verre est dessiné par le shader AGSL.
+     */
+    var blurEnabled: Boolean = false
         set(v) { if (field != v) { field = v; invalidate() } }
 
     // ---------------------------------------------------------------- mode aperçu (dans l'appli)
@@ -66,6 +72,7 @@ class IslandView(context: Context) : View(context) {
         set(v) { field = v; invalidate() }
     var previewState: IslandState = IslandState.COLLAPSED
     var previewExpansion: Float = 0f
+    var previewMediaPlaying: Boolean = true
 
     // ---------------------------------------------------------------- géométrie (px)
     private val d = resources.displayMetrics.density
@@ -95,18 +102,21 @@ class IslandView(context: Context) : View(context) {
     }
     private var spring: SpringAnimation? = null
 
-    /** Avancement du reflet directionnel, suit l'extension avec un léger retard. */
+    /** Avancement 0..1 du reflet directionnel, suit l'extension avec un léger retard. */
     private var sheen = -0.25f
     private var sheenAnim: SpringAnimation? = null
     private val sheenProp = object : FloatPropertyCompat<IslandView>("sheen") {
         override fun getValue(v: IslandView): Float = v.sheen
-        override fun setValue(v: IslandView, value: Float) { v.sheen = value; v.invalidate() }
+        override fun setValue(v: IslandView, value: Float) { v.sheen = value; v.refreshGlassEffect(); v.invalidate() }
     }
 
     // ---------------------------------------------------------------- shader
     private var glassShader: RuntimeShader? = null
     private var shaderChecked = false
     private var shaderOk = false
+    /** Dernières valeurs d'uniformes réellement posées dans le RenderEffect (copie à la création). */
+    private var lastGlassUniforms: FloatArray? = null
+    private var glassEffectInstalled = false
     /** Permet aux captures JVM (sans moteur graphique matériel) de forcer le rendu Canvas. */
     var shaderEnabled: Boolean = true
 
@@ -143,11 +153,13 @@ class IslandView(context: Context) : View(context) {
 
     private fun ownTypeface(style: Int): Typeface = Typeface.create("sans-serif", style)
 
+
     // ================================================================ API publique
 
     fun setState(newState: IslandState, animate: Boolean = true) {
         if (newState != IslandState.COLLAPSED) {
             drawnState = newState
+            resetHitRects()
             hitRects.clear()
         }
         state = newState
@@ -179,7 +191,13 @@ class IslandView(context: Context) : View(context) {
 
     /** Rafraîchit l'affichage quand seules les données changent (heure, vitesse, progression…). */
     fun refreshData() {
+        refreshGlassEffect()
         invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        refreshGlassEffect()
     }
 
     /** Recalcule la géométrie après une rotation ou un changement de résolution. */
@@ -196,8 +214,9 @@ class IslandView(context: Context) : View(context) {
         val h = lerp(collapsedH, if (drawnState == IslandState.MEDIA) dp(94f) else dp(42f), expansion)
         val winW = (w + 2 * pad).toInt().coerceAtLeast(1)
         val winH = (h + 2 * pad).toInt().coerceAtLeast(1)
-        val blurR = dp(9f + 9f * expansion.coerceIn(0f, 1f)).toInt()
-        host?.onIslandGeometry(winW, winH, blurR, expansion)
+        // Aucun rayon de flou système n'est transmis : le flou derrière une fenêtre est global sur Android.
+        host?.onIslandGeometry(winW, winH, 0, expansion)
+        refreshGlassEffect()
         invalidate()
     }
 
@@ -210,8 +229,8 @@ class IslandView(context: Context) : View(context) {
             val w = lerp(collapsedW, targetW, previewExpansion)
             val h = lerp(collapsedH, targetH, previewExpansion)
             val left = (width - w) / 2f
-            val topY = dp(6f)
-            islandRect.set(left, topY, left + w, topY + h)
+            val top = dp(6f)
+            islandRect.set(left, top, left + w, top + h)
             islandRadius = h / 2f
             return islandRect
         }
@@ -234,9 +253,12 @@ class IslandView(context: Context) : View(context) {
         val r = rect.height() / 2f
         islandRadius = r
 
-        ensureShader()
-        if (shaderOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) updateShaderUniforms(rect, r)
-        else drawFallbackShadow(canvas, rect, r)
+        val shaderActive = ensureShaderReady()
+        if (shaderActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            applyGlassEffect(rect, r)
+        } else {
+            drawFallbackShadow(canvas, rect, r)
+        }
 
         buildPath(rect, r)
 
@@ -246,7 +268,9 @@ class IslandView(context: Context) : View(context) {
 
         gradPaint.shader = LinearGradient(
             rect.left, rect.top, rect.left, rect.bottom,
-            intArrayOf(0x38FFFFFF, 0x12FFFFFF, 0x08FFFFFF, 0x14FFFFFF, 0x16FFFFFF),
+            intArrayOf(
+                0x38FFFFFF, 0x12FFFFFF, 0x08FFFFFF, 0x14FFFFFF, 0x16FFFFFF,
+            ),
             floatArrayOf(0f, 0.28f, 0.55f, 0.82f, 1f),
             Shader.TileMode.CLAMP,
         )
@@ -268,7 +292,7 @@ class IslandView(context: Context) : View(context) {
         if (contentT > 0.01f && effectiveDrawnState() != IslandState.COLLAPSED) {
             val a = (contentT * 255f).toInt()
             when (effectiveDrawnState()) {
-                IslandState.STATUS -> drawStatusContent(canvas, rect, a)
+                IslandState.STATUS -> drawStatusContent(canvas, rect, a, a < 255)
                 IslandState.MEDIA -> drawMediaContent(canvas, rect, a)
                 IslandState.COLLAPSED -> {}
             }
@@ -334,36 +358,69 @@ class IslandView(context: Context) : View(context) {
 
     // ================================================================ shader AGSL
 
-    private fun ensureShader() {
-        if (shaderChecked) return
+    /** Crée l'objet RuntimeShader (compilation GPU paresseuse). Ne pose AUCUN RenderEffect ici. */
+    private fun ensureShaderReady(): Boolean {
+        if (shaderChecked) return shaderOk
         shaderChecked = true
-        if (!shaderEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) { shaderOk = false; return }
+        if (!shaderEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) { shaderOk = false; return false }
         try {
-            val rs = RuntimeShader(GLASS_AGSL)
-            setRenderEffect(RenderEffect.createRuntimeShaderEffect(rs, "content"))
-            glassShader = rs
+            glassShader = RuntimeShader(GLASS_AGSL)
             shaderOk = true
         } catch (t: Throwable) {
             // FRAGILE-OS: un shader AGSL refusé par le moteur graphique ne doit jamais faire planter l'île.
             glassShader = null
-            setRenderEffect(null)
             shaderOk = false
+            try { setRenderEffect(null) } catch (_: Throwable) {}
+        }
+        return shaderOk
+    }
+
+    /**
+     * Met à jour les uniformes puis RECRÉE le RenderEffect et le réinstalle.
+     *
+     * Cause réelle de l'île invisible en v1.0.2 : Android copie les uniformes du RuntimeShader au
+     * moment de RenderEffect.createRuntimeShaderEffect(). L'ancien code créait l'effet AVANT de poser
+     * les uniformes (tous à zéro : center/halfSize/radius/band/shadow = 0) puis ne faisait que
+     * setFloatUniform : l'effet gardait le instantané zéro et le shader renvoyait du transparent.
+     * Il faut donc recréer l'effet après chaque changement d'uniformes.
+     */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun applyGlassEffect(rect: RectF, r: Float) {
+        val rs = glassShader ?: return
+        val u = floatArrayOf(
+            rect.centerX(), rect.centerY(), rect.width() / 2f, rect.height() / 2f,
+            r, sheen, 0.6f, bandPx, shadowSoft,
+        )
+        val prev = lastGlassUniforms
+        if (glassEffectInstalled && prev != null && prev.contentEquals(u)) return
+        try {
+            rs.setFloatUniform("center", u[0], u[1])
+            rs.setFloatUniform("halfSize", u[2], u[3])
+            rs.setFloatUniform("radius", u[4])
+            rs.setFloatUniform("sheen", u[5])
+            rs.setFloatUniform("grain", u[6])
+            rs.setFloatUniform("band", u[7])
+            rs.setFloatUniform("shadow", u[8])
+            setRenderEffect(RenderEffect.createRuntimeShaderEffect(rs, "content"))
+            lastGlassUniforms = u
+            glassEffectInstalled = true
+        } catch (t: Throwable) {
+            // FRAGILE-OS: shader refusé → verre Canvas sans réfraction, jamais d'écran vide.
+            try { setRenderEffect(null) } catch (_: Throwable) {}
+            glassShader = null
+            shaderOk = false
+            glassEffectInstalled = false
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun updateShaderUniforms(rect: RectF, r: Float) {
-        val rs = glassShader ?: return
-        try {
-            rs.setFloatUniform("center", rect.centerX(), rect.centerY())
-            rs.setFloatUniform("halfSize", rect.width() / 2f, rect.height() / 2f)
-            rs.setFloatUniform("radius", r)
-            rs.setFloatUniform("sheen", sheen)
-            rs.setFloatUniform("grain", 0.6f)
-            rs.setFloatUniform("band", bandPx)
-            rs.setFloatUniform("shadow", shadowSoft)
-        } catch (_: Throwable) {
-        }
+    /** Recalcule l'effet de verre hors dessin (taille, géométrie, reflet, données). */
+    private fun refreshGlassEffect() {
+        if (!shaderEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (!ensureShaderReady()) return
+        if (width <= 0 || height <= 0) return
+        val rect = computeIslandRect()
+        if (rect.width() <= 1f || rect.height() <= 1f) return
+        applyGlassEffect(rect, rect.height() / 2f)
     }
 
     // ================================================================ contenu : replié
@@ -399,9 +456,13 @@ class IslandView(context: Context) : View(context) {
 
     // ================================================================ contenu : barre d'état
 
+    private fun resetHitRects() {
+        // les hitRects ne servent qu'à la carte média ; ils sont recalculés à chaque dessin
+    }
+
     private fun baseline(p: Paint, cy: Float): Float = cy - (p.descent() + p.ascent()) / 2f
 
-    private fun drawStatusContent(c: Canvas, rect: RectF, alpha: Int) {
+    private fun drawStatusContent(c: Canvas, rect: RectF, alpha: Int, remakeHits: Boolean) {
         val snap = snapshot
         val cy = rect.centerY()
         val left = rect.left + dp(14f)
@@ -485,8 +546,10 @@ class IslandView(context: Context) : View(context) {
         tmpRect.set(x + dp(1f), y + dp(1f), x + w - dp(3f), y + h - dp(1f))
         val r = dp(2.5f)
         c.drawRoundRect(tmpRect, r, r, strokePaint)
+        // borne
         strokePaint.strokeWidth = dp(2f)
         c.drawLine(x + w - dp(1.6f), y + h * 0.32f, x + w - dp(1.6f), y + h * 0.68f, strokePaint)
+        // niveau
         val fillW = ((tmpRect.width() - dp(3f)) * (pct.coerceIn(0, 100) / 100f)).coerceAtLeast(0f)
         if (fillW > 0.5f) {
             fillPaint.shader = null
@@ -544,7 +607,8 @@ class IslandView(context: Context) : View(context) {
         val rightX = rect.right
         val topY = rect.top
         val heightX = rect.height()
-        val btnAlpha = alpha.coerceIn(0, 255)
+        val a = alpha.coerceIn(0, 255)
+        val btnAlpha = if (a == 255) 255 else a
         val rowCy = topY + dp(40f)
 
         // Pochette
@@ -557,12 +621,14 @@ class IslandView(context: Context) : View(context) {
             canvasClipDrawBitmap(c, art, bmpRect, dp(13f), btnAlpha)
         } else {
             fillPaint.shader = null
+            fillPaint.color = Color.argb(btnAlpha, 255, 255, 255)
             fillPaint.color = Color.argb((btnAlpha * 0.16f).toInt(), 255, 255, 255)
             c.drawRoundRect(bmpRect, dp(13f), dp(13f), fillPaint)
             drawOwnIcon(c, R.drawable.ic_music, bmpRect.centerX(), bmpRect.centerY(), dp(26f), btnAlpha)
         }
 
-        // Boutons : bascule vers la barre d'état, précédent, lecture/pause, suivant
+        // Bouton de bascule vers la barre d'état (en haut à droite)
+        // Boutons transport : précédent, lecture/pause, suivant, puis bouton de bascule vers la barre d'état
         val playR = dp(19f)
         val nextCx = rightX - dp(15f) - dp(22f)
         val playCx = nextCx - dp(22f) - dp(10f) - playR
@@ -572,11 +638,13 @@ class IslandView(context: Context) : View(context) {
         drawOwnIcon(c, R.drawable.ic_bell, switchCx, switchCy, dp(13f), btnAlpha)
         hitRects["switch"] = RectF(switchCx - dp(15f), switchCy - dp(20f), switchCx + dp(15f), switchCy + dp(20f))
 
+        val playEnabled = true
         // Cercle lecture/pause
         fillPaint.shader = null
-        fillPaint.color = Color.argb((btnAlpha * 0.96f).toInt(), 255, 255, 255)
+        fillPaint.color = Color.argb((btnAlpha * (if (playEnabled) 0.96f else 0.4f)).toInt(), 255, 255, 255)
         c.drawCircle(playCx, rowCy, playR, fillPaint)
-        fillPaint.color = Color.argb(btnAlpha, 12, 16, 24)
+        val ink = Color.argb(btnAlpha, 12, 16, 24)
+        fillPaint.color = ink
         if (m.playing) {
             val bw = dp(4.2f)
             val bh = dp(15f)
@@ -594,6 +662,7 @@ class IslandView(context: Context) : View(context) {
         }
         hitRects["play"] = RectF(playCx - playR - dp(5f), rowCy - playR - dp(6f), playCx + playR + dp(5f), rowCy + playR + dp(6f))
 
+        // Suivant / précédent
         drawSkip(c, nextCx, rowCy, dp(15f), forward = true, alpha = if (m.canNext) btnAlpha else (btnAlpha * 0.45f).toInt())
         drawSkip(c, prevCx, rowCy, dp(15f), forward = false, alpha = if (m.canPrev) btnAlpha else (btnAlpha * 0.45f).toInt())
         hitRects["next"] = RectF(nextCx - dp(17f), rowCy - dp(22f), nextCx + dp(17f), rowCy + dp(22f))
@@ -627,7 +696,11 @@ class IslandView(context: Context) : View(context) {
         c.drawRoundRect(tmpRect, barH, barH, fillPaint)
         c.drawCircle(px, barY, dp(4.2f), fillPaint)
         hitRects["seek"] = RectF(barLeft - dp(6f), barY - dp(14f), barRight + dp(6f), barY + dp(14f))
+        // deuxième zone : le reste de la carte = replier
     }
+
+    /** Dans la carte média, l'icône de bascule indique l'autre vue (cloche = barre d'état). */
+    private fun effectiveDrawnStateForMediaSwitch(): Boolean = true
 
     private fun ellipsize(text: String, p: Paint, max: Float): String {
         if (p.measureText(text) <= max) return text
@@ -646,6 +719,7 @@ class IslandView(context: Context) : View(context) {
         fillPaint.color = Color.argb(a, 255, 255, 255)
         val s = size / 2f
         val dir = if (forward) 1f else -1f
+        // deux triangles
         for (k in 0 until 2) {
             val ox = (-s * 0.62f + k * s * 0.74f) * dir
             path.reset()
@@ -655,6 +729,7 @@ class IslandView(context: Context) : View(context) {
             path.close()
             c.drawPath(path, fillPaint)
         }
+        // barre verticale côté pointe
         val barX = cx + dir * s * 0.98f
         tmpRect.set(barX - dp(1.2f), cy - s * 0.74f, barX + dp(1.2f), cy + s * 0.74f)
         c.drawRoundRect(tmpRect, dp(1.2f), dp(1.2f), fillPaint)
