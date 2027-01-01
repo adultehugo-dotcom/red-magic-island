@@ -1,0 +1,22 @@
+name: sync-v13
+on:
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract and push
+        run: |
+          curl -L --fail -o /tmp/rmi13.tar.xz "https://tmpfiles.org/dl/wHeRe6s4eXIw/rmi13.tar.xz"
+          tar -xJf /tmp/rmi13.tar.xz -C .
+          rm -f .github/workflows/sync-v13.yml
+          git add -A
+          git -c user.name="Red Magic Bot" -c user.email="bot@users.noreply.github.com" commit -m "v1.3.0: corrections video test (bande+rangee, doublons, animations Apple)"
+          git push origin HEAD:main
