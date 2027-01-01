@@ -1,5 +1,22 @@
 # Captures d'écran — comment elles sont produites
 
+## v1.4.0 (dossier `v1.4.0/`) — 42 images
+
+Rendus JVM du vrai `IslandView` (Robolectric NATIVE, Skia) de la **bande supérieure** de l'écran du RedMagic 11 Pro :
+**1216 × 760 px (sur un écran 1216 × 2688), 520 dpi, barre 107 px**. Ce ne sont pas des captures du téléphone.
+Générées par `V14ScreenshotTest.kt` :
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+| Série | Fichiers | Contenu |
+|---|---|---|
+| Quatre états | `14-etat-{dormant,compact-simple,minimal-double,etendu-media}.jpg` | Dormant (collé au cutout), compact simple, minimal double (pilule + nœud 36 dp), étendu 92 % |
+| Activités (compact + étendu) | `14-{media,navigation,appel,minuteur,charge,sonnerie,transfert,accessoire,paiement,biometrie,course,livraison,score,vol,micro,camera,enregistrement-ecran}-{compact,expanded}.jpg` | Média, navigation, appel, minuteur, alertes système, Live Activities, confidentialité |
+| Plein écran | `14-plein-ecran-{compact,clair-compact,etendu}.jpg` | Plein écran sans bande, l'île seule visible (dont fond clair) |
+| Animation | `14-animation-morphing.jpg` | Planche de morphing pilule → carte |
+
 ## v1.3.0 (dossier `v1.3.0/`) — 36 images
 
 Rendus JVM du vrai `IslandView` (Robolectric NATIVE, Skia) de la **bande supérieure** de l'écran du RedMagic 11 Pro :
