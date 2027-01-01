@@ -231,7 +231,7 @@ class IslandScreenshotTest {
         DemoData.reset()
         val after = Shot("noir-apple-barre-integree-03-media.jpg", IslandTheme.APPLE_BLACK, IslandArrangement.INTEGRATED_BAR, IslandState.MEDIA, 1f)
         render(ctx, after, "APRÈS — v1.1.0 : Noir Apple opaque, masque #000000, aucune lecture à travers")
-        val oldFile = File("../docs/captures/v1.0.3/03-carte-musique.jpg")
+        val oldFile = listOf(File("../docs/captures/v1.0.3/03-carte-musique.jpg"), File("docs/captures/v1.0.3/03-carte-musique.jpg")).firstOrNull { it.exists() } ?: return
         if (!oldFile.exists()) return
         val old = BitmapFactory.decodeFile(oldFile.absolutePath)
         val now = BitmapFactory.decodeFile(File(out, after.name).absolutePath)
