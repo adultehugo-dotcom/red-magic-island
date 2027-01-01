@@ -1,0 +1,21 @@
+name: Add old v1.0.3 reference capture
+on:
+  workflow_dispatch:
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recuperer la capture v1.0.3 et la committer
+        run: |
+          mkdir -p docs/captures/v1.0.3
+          curl -fsSL --retry 3 -o docs/captures/v1.0.3/03-carte-musique.jpg https://github.com/adultehugo-dotcom/red-magic-island/releases/download/v1.0.3/03-carte-musique.jpg
+          ls -l docs/captures/v1.0.3/03-carte-musique.jpg
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/captures/v1.0.3/03-carte-musique.jpg
+          git commit -m "v1.1.0 : capture de reference v1.0.3 pour la comparaison avant/apres"
+          git push origin HEAD:main
