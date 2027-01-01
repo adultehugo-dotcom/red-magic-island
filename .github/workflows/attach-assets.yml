@@ -23,7 +23,33 @@ jobs:
           gradle-version: "8.14.3"
 
       - name: Tests unitaires + captures (rendus JVM du vrai IslandView)
-        run: gradle --no-daemon testDebugUnitTest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          gradle --no-daemon --console=plain testDebugUnitTest > /tmp/test.log 2>&1
+          RC=$?
+          tail -n 60 /tmp/test.log
+          if [ "$RC" -ne 0 ]; then
+            {
+              echo "EXIT=$RC"
+              tail -n 150 /tmp/test.log
+              for f in app/build/test-results/testDebugUnitTest/*.xml; do
+                [ -f "$f" ] || continue
+                echo "=== $f"
+                head -c 30000 "$f"
+                echo
+              done
+            } > /tmp/ci-failure.log 2>&1
+            B64=$(base64 -w0 /tmp/ci-failure.log)
+            SHA=$(gh api "repos/${{ github.repository }}/contents/ci-failure.log" --jq .sha 2>/dev/null || true)
+            if [ -n "$SHA" ]; then
+              gh api -X PUT "repos/${{ github.repository }}/contents/ci-failure.log" -f message="ci: rapport echec" -f content="$B64" -f sha="$SHA" >/dev/null || true
+            else
+              gh api -X PUT "repos/${{ github.repository }}/contents/ci-failure.log" -f message="ci: rapport echec" -f content="$B64" >/dev/null || true
+            fi
+          fi
+          exit "$RC"
 
       - name: Lint Android
         run: gradle --no-daemon lintDebug
