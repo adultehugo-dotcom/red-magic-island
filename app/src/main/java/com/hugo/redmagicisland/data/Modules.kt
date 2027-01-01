@@ -44,7 +44,7 @@ interface IslandModule<T> {
     fun read(ctx: Context): ModuleState<T>
 }
 
-/** Exécute un module sans jamais laisser remonter une exception. */
+/** Exécute un module sans jamais laisser remonter d'exception. */
 fun <T> runModule(m: IslandModule<T>, ctx: Context): ModuleState<T> =
     try {
         m.read(ctx)
@@ -332,13 +332,19 @@ object OverlayAttachedModule : IslandModule<Boolean> {
     override val critical = false
     override fun read(ctx: Context): ModuleState<Boolean> {
         val p = IslandService.displayProof
-        if (p.attached && p.shown && p.windowVisibility == 0) {
+        // État LIVE de la vue, pas seulement la dernière preuve mémorisée : jamais OK sans une vue
+        // réellement attachée ET visible (isAttachedToWindow + isShown + windowVisibility VISIBLE).
+        val live = IslandService.isIslandWindowVisibleNow()
+        if (live && p.windowLive && p.attached && p.shown && p.windowVisibility == 0 && p.windowType != "aucune") {
             return ModuleState.Ok(true, "${p.windowType} — ${p.placement}")
         }
-        p.lastError?.let { return ModuleState.Ko("non affichée : $it") }
-        if (!Prefs.islandEnabled) return ModuleState.Ko("île désactivée (aucune fenêtre)")
-        if (!p.attached) return ModuleState.Ko("non attachée (service ${if (IslandService.isRunning) "lancé" else "arrêté"})")
-        return ModuleState.Ko("attachée mais invisible (isShown=${p.shown}, windowVisibility=${p.windowVisibility})")
+        if (!Prefs.islandEnabled && !live) return ModuleState.Ko("île désactivée (aucune fenêtre)")
+        if (!live) {
+            p.lastError?.let { return ModuleState.Ko("non affichée : $it") }
+            if (!p.attached) return ModuleState.Ko("non attachée (service ${if (IslandService.isRunning) "lancé" else "arrêté"})")
+            return ModuleState.Ko("aucune fenêtre réellement visible (isShown=${p.shown}, windowVisibility=${p.windowVisibility})")
+        }
+        return ModuleState.Ko("fenêtre attachée, preuve d'affichage en cours de vérification")
     }
 }
 
@@ -350,7 +356,15 @@ object AccessibilityOverlayModule : IslandModule<Boolean> {
         val enabled = IslandAccessibilityService.isEnabledInSettings(ctx)
         val connected = IslandAccessibilityService.connected
         return when {
-            connected -> ModuleState.Ok(true, "connecté — fenêtres TYPE_ACCESSIBILITY_OVERLAY")
+            connected -> {
+                val p = IslandService.displayProof
+                when {
+                    p.aboveStatusBar == true -> ModuleState.Ok(true, "connecté — fenêtre au-dessus de la barre d'état (couche ${p.islandLayer} > ${p.statusBarLayer})")
+                    p.windowType.startsWith("TYPE_ACCESSIBILITY_OVERLAY") ->
+                        ModuleState.Ok(true, "connecté — fenêtre TYPE_ACCESSIBILITY_OVERLAY, ordre des couches non vérifié")
+                    else -> ModuleState.Ko("connecté — mais aucune fenêtre d'accessibilité affichée (${p.placement})")
+                }
+            }
             enabled -> ModuleState.Ko("coché dans Réglages mais service non connecté (relance l'appli)")
             else -> ModuleState.Ko("non activé — repli : île placée SOUS la barre d'état (visible, pas par-dessus)")
         }
