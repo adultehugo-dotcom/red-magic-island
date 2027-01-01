@@ -24,6 +24,20 @@ enum class DemoScenario(val label: String) {
     RECORDING("Enregistrement"),
     HOTSPOT("Partage de connexion"),
     NOTES("Note tierce"),
+    // v1.4.0 : Live Activities, bannières système et indicateurs de confidentialité.
+    RIDE("Course VTC"),
+    DELIVERY("Livraison"),
+    SCORE("Score en direct"),
+    FLIGHT("Vol"),
+    CHARGING("Charge"),
+    RINGER("Sonnerie"),
+    TRANSFER("Transfert"),
+    ACCESSORY("Accessoire Bluetooth"),
+    AUTH("Paiement NFC"),
+    BIOMETRIC("Déverrouillage biométrique"),
+    PRIVACY_MIC("Micro utilisé"),
+    PRIVACY_CAMERA("Caméra utilisée"),
+    SCREEN_RECORD("Enregistrement d'écran"),
 }
 
 /** Données fictives du mode démo : elles reproduisent la barre d'état de Hugo (capture du 31.12). */
@@ -36,6 +50,7 @@ object DemoData {
     @Volatile private var timerEnded: Boolean = false
     @Volatile private var callEnded: Boolean = false
     @Volatile private var recordingEnded: Boolean = false
+    @Volatile private var screenRecEnded: Boolean = false
     private const val TIMER_TOTAL_MS = 1_500_000L
     const val TIME = "22:48"
     const val REFRESH = "144Hz"
@@ -78,6 +93,7 @@ object DemoData {
         timerEnded = false
         callEnded = false
         recordingEnded = false
+        screenRecEnded = false
     }
 
     fun selectScenario(s: DemoScenario) {
@@ -88,6 +104,7 @@ object DemoData {
         timerEnded = false
         callEnded = false
         recordingEnded = false
+        screenRecEnded = false
     }
 
     /** Action sur une carte de démo (Pause/Arrêter/Raccrocher) : met à jour l'état simulé. */
@@ -111,6 +128,7 @@ object DemoData {
             }
             ActivityKind.CALL -> if (title.contains("raccroch") || title.contains("end") || title.contains("hang")) callEnded = true
             ActivityKind.RECORDING -> if (title.contains("arrêt") || title.contains("stop")) recordingEnded = true
+            ActivityKind.PRIVACY_SCREEN -> if (title.contains("arrêt") || title.contains("stop")) screenRecEnded = true
             else -> {}
         }
     }
@@ -139,6 +157,7 @@ object DemoData {
                     durationMs = m.durationMs,
                     positionBaseMs = m.positionBaseMs,
                     positionSetAt = m.positionSetAt,
+                    badge = "AirPods Pro",
                     startWallMs = 1_700_000_000_000L,
                 )
             )
@@ -158,6 +177,8 @@ object DemoData {
                     timerRunning = !timerPaused,
                     frozenRemainingMs = if (timerPaused) timerFrozenMs else -1L,
                     compactText = formatDuration(if (timerPaused) timerFrozenMs else (end - now).coerceAtLeast(0L)),
+                    progress = if (timerPaused) (timerFrozenMs / TIMER_TOTAL_MS.toFloat()).coerceIn(0f, 1f)
+                        else ((end - now).coerceAtLeast(0L) / TIMER_TOTAL_MS.toFloat()).coerceIn(0f, 1f),
                     actions = listOf(
                         ActivityAction(if (timerPaused) "Reprendre" else "Pause"),
                         ActivityAction("Arrêter"),
@@ -178,6 +199,7 @@ object DemoData {
                     text = "Puis 1,2 km · arrivée 14:32",
                     compactText = "210 m",
                     progress = 0.42f,
+                    lane = "Voie de droite",
                     startWallMs = 1_700_000_002_000L,
                 )
             )
@@ -192,6 +214,7 @@ object DemoData {
                     timerCountDown = false,
                     timerEndElapsedMs = demoStartElapsed,
                     timerRunning = true,
+                    badge = "Téléphone",
                     actions = listOf(ActivityAction("Muet"), ActivityAction("Haut-parleur"), ActivityAction("Raccrocher")),
                     startWallMs = 1_700_000_003_000L,
                 )
@@ -238,9 +261,92 @@ object DemoData {
                     startWallMs = 1_700_000_006_000L,
                 )
             )
-            else -> {}
+            else -> newScenarioActivity(ctx, scenario, now, "demo")?.let { a ->
+                if (a.kind != ActivityKind.PRIVACY_SCREEN || !screenRecEnded) out.add(a)
+            }
         }
         return out
+    }
+
+    /**
+     * Modèles d'activités v1.4.0 : Live Activities (course, livraison, score, vol), bannières
+     * système (charge, sonnerie, transfert, accessoire, paiement, biométrie) et confidentialité
+     * (micro, caméra, enregistrement d'écran). Aucune image sous copyright : tout est dessiné.
+     */
+    private fun newScenarioActivity(ctx: Context, s: DemoScenario, now: Long, prefix: String): LiveActivity? {
+        val base = 1_700_000_010_000L
+        return when (s) {
+            DemoScenario.RIDE -> LiveActivity(
+                id = "$prefix:ride", kind = ActivityKind.RIDE, appLabel = "VTC", packageName = "demo",
+                title = "Chauffeur à 3 min", subtitle = "Toyota Prius · AB-123-CD", text = "Arrivée à 22:51 · 2,4 km",
+                compactText = "3 min", progress = 0.62f, badge = "VTC", glyph = null, startWallMs = base + 1,
+            )
+            DemoScenario.DELIVERY -> LiveActivity(
+                id = "$prefix:delivery", kind = ActivityKind.DELIVERY, appLabel = "Livraison", packageName = "demo",
+                title = "Commande en route", subtitle = "Le livreur est à 3 arrêts", text = "Arrivée estimée 22:56",
+                compactText = "8 min", progress = 0.45f, badge = "Suivi", startWallMs = base + 2,
+            )
+            DemoScenario.SCORE -> LiveActivity(
+                id = "$prefix:score", kind = ActivityKind.SCORE, appLabel = "Sport", packageName = "demo",
+                title = "PSG – OM", subtitle = "Ligue 1 · 67e", text = "But de Paris ! 2 – 1",
+                compactText = "2 – 1", badge = "Ligue 1", startWallMs = base + 3,
+            )
+            DemoScenario.FLIGHT -> LiveActivity(
+                id = "$prefix:flight", kind = ActivityKind.FLIGHT, appLabel = "Vol", packageName = "demo",
+                title = "AF 1234 · CDG → NCE", subtitle = "À l'heure · Embarquement porte B12",
+                text = "Décollage 14:35 · Porte B12", compactText = "B12", progress = 0.35f, badge = "Air France",
+                startWallMs = base + 4,
+            )
+            DemoScenario.CHARGING -> LiveActivity(
+                id = "$prefix:charging", kind = ActivityKind.CHARGING, appLabel = "Batterie", packageName = "demo",
+                title = "En charge", subtitle = "Charge rapide 65 W", text = "23 %", compactText = "23 %",
+                progress = 0.23f, startWallMs = base + 5,
+            )
+            DemoScenario.RINGER -> LiveActivity(
+                id = "$prefix:ringer", kind = ActivityKind.RINGER, appLabel = "Son", packageName = "demo",
+                title = "Silencieux", subtitle = "Sonnerie coupée", text = "Appels et alertes en vibreur",
+                compactText = "Silencieux", startWallMs = base + 6,
+            )
+            DemoScenario.TRANSFER -> LiveActivity(
+                id = "$prefix:transfer", kind = ActivityKind.TRANSFER, appLabel = "Partage", packageName = "demo",
+                title = "Transfert vers Hugo", subtitle = "12 photos · 3,2 Mo/s", text = "45 %",
+                compactText = "45 %", progress = 0.45f, startWallMs = base + 7,
+            )
+            DemoScenario.ACCESSORY -> LiveActivity(
+                id = "$prefix:accessory", kind = ActivityKind.ACCESSORY, appLabel = "Bluetooth", packageName = "demo",
+                title = "Pixel Buds Pro", subtitle = "Connectés · Audio sans fil", text = "Batterie 78 %",
+                compactText = "78 %", progress = 0.78f, startWallMs = base + 8,
+            )
+            DemoScenario.AUTH -> LiveActivity(
+                id = "$prefix:auth", kind = ActivityKind.AUTH, appLabel = "Paiement", packageName = "demo",
+                title = "Paiement validé", subtitle = "Carte · 12,50 €", text = "NFC · Terminal TPE-04",
+                compactText = "OK", startWallMs = base + 9,
+            )
+            DemoScenario.BIOMETRIC -> LiveActivity(
+                id = "$prefix:biometric", kind = ActivityKind.BIOMETRIC, appLabel = "Sécurité", packageName = "demo",
+                title = "Déverrouillé", subtitle = "Reconnaissance du visage", text = "Écran déverrouillé",
+                compactText = "OK", startWallMs = base + 10,
+            )
+            DemoScenario.PRIVACY_MIC -> LiveActivity(
+                id = "$prefix:mic", kind = ActivityKind.PRIVACY_MIC, appLabel = "Micro", packageName = "demo",
+                title = "Micro utilisé", subtitle = "Enregistreur vocal", text = "Le micro est actif",
+                compactText = "Micro", timerCountDown = false, timerEndElapsedMs = now - 42_000L, timerRunning = true,
+                startWallMs = base + 11,
+            )
+            DemoScenario.PRIVACY_CAMERA -> LiveActivity(
+                id = "$prefix:camera", kind = ActivityKind.PRIVACY_CAMERA, appLabel = "Caméra", packageName = "demo",
+                title = "Caméra utilisée", subtitle = "Appareil photo", text = "La caméra est active",
+                compactText = "Caméra", timerCountDown = false, timerEndElapsedMs = now - 18_000L, timerRunning = true,
+                startWallMs = base + 12,
+            )
+            DemoScenario.SCREEN_RECORD -> LiveActivity(
+                id = "$prefix:screenrec", kind = ActivityKind.PRIVACY_SCREEN, appLabel = "Écran", packageName = "demo",
+                title = "Enregistrement d'écran", subtitle = "Capture en cours", text = "Résolution 1216 × 2688",
+                compactText = "REC", timerCountDown = false, timerEndElapsedMs = now - 75_000L, timerRunning = true,
+                actions = listOf(ActivityAction("Arrêter")), startWallMs = base + 13,
+            )
+            else -> null
+        }
     }
 
     /** Ajoute une notification de démo en tête et renvoie la nouvelle liste. */
@@ -303,7 +409,7 @@ object DemoData {
                 id = "preview:music", kind = ActivityKind.MUSIC, appLabel = "Musique", packageName = "demo",
                 title = m.title, subtitle = m.artist, text = m.artist, art = m.art, playing = m.playing,
                 canPrev = true, canNext = true, durationMs = m.durationMs, positionBaseMs = m.positionBaseMs,
-                positionSetAt = m.positionSetAt, startWallMs = 1_700_000_000_000L,
+                positionSetAt = m.positionSetAt, badge = "AirPods Pro", startWallMs = 1_700_000_000_000L,
             )
         }
         fun timerAct(): LiveActivity {
@@ -312,6 +418,7 @@ object DemoData {
                 id = "preview:timer", kind = ActivityKind.TIMER, appLabel = "Horloge", packageName = "demo",
                 title = "Minuteur", subtitle = "Fin à 15:32", timerCountDown = true,
                 timerEndElapsedMs = now + remaining, timerRunning = true, compactText = formatDuration(remaining),
+                progress = 0.72f,
                 actions = listOf(ActivityAction("Pause"), ActivityAction("Arrêter")), startWallMs = 1_700_000_001_000L,
             )
         }
@@ -323,14 +430,15 @@ object DemoData {
                 LiveActivity(
                     id = "preview:nav", kind = ActivityKind.NAVIGATION, appLabel = "Maps", packageName = "demo",
                     title = "Rte du Chalet-Vieux", subtitle = "Tournez à droite dans 210 m", text = "Puis 1,2 km · arrivée 14:32",
-                    compactText = "210 m", progress = 0.42f, startWallMs = 1_700_000_002_000L,
+                    compactText = "210 m", progress = 0.42f, lane = "Voie de droite",
+                    startWallMs = 1_700_000_002_000L,
                 )
             )
             DemoScenario.CALL -> out.add(
                 LiveActivity(
                     id = "preview:call", kind = ActivityKind.CALL, appLabel = "Téléphone", packageName = "demo",
                     title = "Léa Martin", subtitle = "Appel en cours", timerCountDown = false,
-                    timerEndElapsedMs = now - 83_000L, timerRunning = true,
+                    timerEndElapsedMs = now - 83_000L, timerRunning = true, badge = "Téléphone",
                     actions = listOf(ActivityAction("Muet"), ActivityAction("Haut-parleur"), ActivityAction("Raccrocher")),
                     startWallMs = 1_700_000_003_000L,
                 )
@@ -358,6 +466,7 @@ object DemoData {
                     startWallMs = 1_700_000_006_000L,
                 )
             )
+            else -> newScenarioActivity(ctx, s, now, "preview")?.let { out.add(it) }
         }
         return out
     }

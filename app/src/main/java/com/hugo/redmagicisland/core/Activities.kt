@@ -14,6 +14,22 @@ enum class ActivityKind(val label: String) {
     RECORDING("Enregistrement"),
     HOTSPOT("Partage de connexion"),
     GENERIC("Activité"),
+    // Live Activities (v1.4.0)
+    RIDE("Course"),
+    DELIVERY("Livraison"),
+    SCORE("Score"),
+    FLIGHT("Vol"),
+    // Bannières système éphémères (v1.4.0)
+    CHARGING("Charge"),
+    RINGER("Sonnerie"),
+    TRANSFER("Transfert"),
+    ACCESSORY("Accessoire"),
+    AUTH("Paiement"),
+    BIOMETRIC("Biométrie"),
+    // Indicateurs de confidentialité (v1.4.0)
+    PRIVACY_MIC("Micro"),
+    PRIVACY_CAMERA("Caméra"),
+    PRIVACY_SCREEN("Enregistrement d'écran"),
 }
 
 /** Action discrète d'une activité (bouton fourni par la notification d'origine). */
@@ -62,6 +78,12 @@ data class LiveActivity(
     val startWallMs: Long = 0L,
     /** Clé de la notification source (StatusBarNotification.key) pour la mise en sourdine ; vide pour un média. */
     val sourceKey: String = "",
+    /** Badge de source / sortie audio (ex. « AirPods Pro », « WhatsApp », « Téléphone »). */
+    val badge: String = "",
+    /** Guidage de voie (navigation) : « Voie de gauche », « Voie du milieu », « Voie de droite ». */
+    val lane: String = "",
+    /** true = bannière système éphémère (charge, sonnerie, accessoire), retirée après quelques secondes. */
+    val transient: Boolean = false,
 ) {
     fun mediaProgress(nowElapsed: Long = SystemClock.elapsedRealtime()): Float {
         if (durationMs <= 0L) return 0f
@@ -87,15 +109,22 @@ data class LiveActivity(
 
     /** Texte vivant de la présentation compacte (droite de la pilule). */
     fun trailingText(nowElapsed: Long = SystemClock.elapsedRealtime()): String = when (kind) {
-        ActivityKind.TIMER, ActivityKind.CALL, ActivityKind.RECORDING -> formatDuration(timerMs(nowElapsed))
-        ActivityKind.NAVIGATION, ActivityKind.HOTSPOT, ActivityKind.GENERIC -> compactText
+        ActivityKind.TIMER, ActivityKind.CALL, ActivityKind.RECORDING, ActivityKind.PRIVACY_SCREEN ->
+            formatDuration(timerMs(nowElapsed))
+        ActivityKind.NAVIGATION, ActivityKind.HOTSPOT, ActivityKind.GENERIC, ActivityKind.RIDE,
+        ActivityKind.DELIVERY, ActivityKind.SCORE, ActivityKind.FLIGHT, ActivityKind.CHARGING,
+        ActivityKind.RINGER, ActivityKind.TRANSFER, ActivityKind.ACCESSORY, ActivityKind.AUTH,
+        ActivityKind.BIOMETRIC, ActivityKind.PRIVACY_MIC, ActivityKind.PRIVACY_CAMERA -> compactText
         ActivityKind.MUSIC -> ""
     }
 
-    /** L'activité demande-t-elle une animation continue (onde de musique / enregistrement) ? */
+    /** L'activité demande-t-elle une animation continue (onde, anneau, pulsation, rotation) ? */
     fun animates(): Boolean = when (kind) {
         ActivityKind.MUSIC -> playing
         ActivityKind.RECORDING -> timerRunning
+        ActivityKind.CALL -> timerRunning
+        ActivityKind.PRIVACY_SCREEN, ActivityKind.PRIVACY_MIC -> timerRunning
+        ActivityKind.CHARGING, ActivityKind.TRANSFER, ActivityKind.ACCESSORY -> true
         else -> false
     }
 }
@@ -141,6 +170,17 @@ object ActivityClassifier {
     private val recWords = listOf("enregistr", "dictaphone", "voice memo", "voice recorder", "magnétophone")
     private val hotspotWords = listOf("partage de connexion", "hotspot", "tether", "point d'accès", "personal hotspot")
     private val timerWords = listOf("minuteur", "chrono", "timer", "stopwatch", "compte à rebours")
+    private val screenRecWords = listOf("enregistrement d'écran", "screen record", "enregistreur d'écran", "capture d'écran en cours")
+    private val deliveryWords = listOf("livraison", "livreur", "colis", "commande en route", "votre commande", "en route vers vous", "delivery")
+    private val rideWords = listOf("chauffeur", "vtc", "uber", "bolt ", "taxi", "driver", "votre course", "course arrive", "arrive dans")
+    private val flightWords = listOf("embarquement", "boarding", "flight ", "vol ", "porte b", "gate ")
+    private val scoreWords = listOf("score", "football", "ligue 1", "match en cours", "but de", "nba", "championnat", "premier league")
+    private val transferWords = listOf("transfert", "partage en cours", "envoi de", "quick share", "nearby share", "airdrop")
+    private val authWords = listOf("paiement", "nfc", "validé", "payé", "payment", "google pay")
+    private val biometricWords = listOf("déverrouill", "empreinte", "reconnaissance du visage", "face id", "biometric")
+    private val accessoryWords = listOf("écouteurs", "casque", "buds", "montre connect", "manette", "accessoire bluetooth")
+    private val micWords = listOf("micro utilisé", "microphone utilisé", "micro actif", "microphone actif")
+    private val cameraWords = listOf("caméra utilisée", "camera in use", "caméra active", "appareil photo utilisé")
 
     fun kindFor(
         category: String?,
@@ -160,10 +200,22 @@ object ActivityClassifier {
             pkg.contains("dialer") || pkg.contains("telecom") || pkg.contains("incallui") -> ActivityKind.CALL
             cat == CAT_NAVIGATION -> ActivityKind.NAVIGATION
             mapsWords.any { blob.contains(it) || pkg.contains(it) } && cat != CAT_TRANSPORT -> ActivityKind.NAVIGATION
+            // Confidentialité (avant « enregistr » : « enregistrement d'écran » n'est pas un mémo vocal).
+            screenRecWords.any { blob.contains(it) } -> ActivityKind.PRIVACY_SCREEN
+            micWords.any { blob.contains(it) } -> ActivityKind.PRIVACY_MIC
+            cameraWords.any { blob.contains(it) } -> ActivityKind.PRIVACY_CAMERA
             hasChronometer || cat == CAT_STOPWATCH || cat == CAT_ALARM -> ActivityKind.TIMER
             timerWords.any { blob.contains(it) } || pkg in clockPackages -> ActivityKind.TIMER
             recWords.any { blob.contains(it) || pkg.contains("recorder") || pkg.contains("soundrecorder") } -> ActivityKind.RECORDING
             hotspotWords.any { blob.contains(it) || pkg.contains("tether") } -> ActivityKind.HOTSPOT
+            deliveryWords.any { blob.contains(it) } -> ActivityKind.DELIVERY
+            rideWords.any { blob.contains(it) } -> ActivityKind.RIDE
+            flightWords.any { blob.contains(it) } -> ActivityKind.FLIGHT
+            scoreWords.any { blob.contains(it) } && Regex("\\b\\d{1,2}\\s*[-–:]\\s*\\d{1,2}\\b").containsMatchIn(blob) -> ActivityKind.SCORE
+            transferWords.any { blob.contains(it) } -> ActivityKind.TRANSFER
+            authWords.any { blob.contains(it) } -> ActivityKind.AUTH
+            biometricWords.any { blob.contains(it) } -> ActivityKind.BIOMETRIC
+            accessoryWords.any { blob.contains(it) } -> ActivityKind.ACCESSORY
             hasProgress -> ActivityKind.GENERIC
             else -> ActivityKind.GENERIC
         }
@@ -175,9 +227,22 @@ object ActivityClassifier {
         ActivityKind.NAVIGATION -> 1
         ActivityKind.MUSIC -> 2
         ActivityKind.TIMER -> 3
-        ActivityKind.RECORDING -> 4
-        ActivityKind.HOTSPOT -> 5
-        ActivityKind.GENERIC -> 6
+        ActivityKind.RIDE -> 4
+        ActivityKind.DELIVERY -> 5
+        ActivityKind.FLIGHT -> 6
+        ActivityKind.SCORE -> 7
+        ActivityKind.RECORDING -> 8
+        ActivityKind.HOTSPOT -> 9
+        ActivityKind.PRIVACY_SCREEN -> 10
+        ActivityKind.TRANSFER -> 11
+        ActivityKind.AUTH -> 12
+        ActivityKind.ACCESSORY -> 13
+        ActivityKind.BIOMETRIC -> 14
+        ActivityKind.GENERIC -> 15
+        ActivityKind.CHARGING -> 16
+        ActivityKind.RINGER -> 17
+        ActivityKind.PRIVACY_MIC -> 18
+        ActivityKind.PRIVACY_CAMERA -> 19
     }
 
     fun order(list: List<LiveActivity>): List<LiveActivity> =
@@ -221,6 +286,40 @@ fun extractNavCompact(vararg parts: String): String {
         return m.groupValues[1] + " min"
     }
     return ""
+}
+
+/** Heure d'arrivée (HH:mm) ou durée (« 12 min ») extraite d'un texte de navigation ; vide sinon. */
+fun extractEta(vararg parts: String): String {
+    val blob = parts.filter { it.isNotBlank() }.joinToString(" ")
+    if (blob.isBlank()) return ""
+    Regex("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b").find(blob)?.let { m ->
+        return "%02d:%s".format(m.groupValues[1].toInt(), m.groupValues[2])
+    }
+    Regex("(\\d+)\\s*(min|mn)\\b", RegexOption.IGNORE_CASE).find(blob)?.let { m ->
+        return m.groupValues[1] + " min"
+    }
+    return ""
+}
+
+/** Direction de la manœuvre suivante : 0 = tout droit, 1 = à gauche, 2 = à droite, 3 = demi-tour. */
+fun maneuverDirection(vararg parts: String): Int {
+    val blob = parts.filter { it.isNotBlank() }.joinToString(" ").lowercase()
+    return when {
+        blob.contains("demi-tour") || blob.contains("u-turn") -> 3
+        blob.contains("gauche") || blob.contains("left") -> 1
+        blob.contains("droite") || blob.contains("right") -> 2
+        else -> 0
+    }
+}
+
+/** Index de voie (0 gauche, 1 milieu, 2 droite) à partir d'un libellé ; 1 par défaut. */
+fun laneIndex(lane: String): Int {
+    val l = lane.lowercase()
+    return when {
+        l.contains("gauche") || l.contains("left") -> 0
+        l.contains("droite") || l.contains("right") -> 2
+        else -> 1
+    }
 }
 
 /**

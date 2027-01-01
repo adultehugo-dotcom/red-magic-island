@@ -87,6 +87,19 @@ class V12DefaultsTest {
                 DemoScenario.RECORDING -> assertEquals(listOf(ActivityKind.RECORDING), acts.map { it.kind })
                 DemoScenario.HOTSPOT -> assertEquals(listOf(ActivityKind.HOTSPOT), acts.map { it.kind })
                 DemoScenario.NOTES -> assertEquals(listOf(ActivityKind.GENERIC), acts.map { it.kind })
+                DemoScenario.RIDE -> assertEquals(listOf(ActivityKind.RIDE), acts.map { it.kind })
+                DemoScenario.DELIVERY -> assertEquals(listOf(ActivityKind.DELIVERY), acts.map { it.kind })
+                DemoScenario.SCORE -> assertEquals(listOf(ActivityKind.SCORE), acts.map { it.kind })
+                DemoScenario.FLIGHT -> assertEquals(listOf(ActivityKind.FLIGHT), acts.map { it.kind })
+                DemoScenario.CHARGING -> assertEquals(listOf(ActivityKind.CHARGING), acts.map { it.kind })
+                DemoScenario.RINGER -> assertEquals(listOf(ActivityKind.RINGER), acts.map { it.kind })
+                DemoScenario.TRANSFER -> assertEquals(listOf(ActivityKind.TRANSFER), acts.map { it.kind })
+                DemoScenario.ACCESSORY -> assertEquals(listOf(ActivityKind.ACCESSORY), acts.map { it.kind })
+                DemoScenario.AUTH -> assertEquals(listOf(ActivityKind.AUTH), acts.map { it.kind })
+                DemoScenario.BIOMETRIC -> assertEquals(listOf(ActivityKind.BIOMETRIC), acts.map { it.kind })
+                DemoScenario.PRIVACY_MIC -> assertEquals(listOf(ActivityKind.PRIVACY_MIC), acts.map { it.kind })
+                DemoScenario.PRIVACY_CAMERA -> assertEquals(listOf(ActivityKind.PRIVACY_CAMERA), acts.map { it.kind })
+                DemoScenario.SCREEN_RECORD -> assertEquals(listOf(ActivityKind.PRIVACY_SCREEN), acts.map { it.kind })
             }
         }
     }

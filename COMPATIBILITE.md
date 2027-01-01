@@ -1,15 +1,26 @@
-# Compatibilité — Red Magic Island 1.3.0
+# Compatibilité — Red Magic Island 1.4.0
 
 Guide pour Hugo et pour la prochaine IA qui devra adapter l'appli après une mise à jour de RedMagic OS.
 Chaque source de donnée est un module isolé (`app/src/main/java/com/hugo/redmagicisland/data/Modules.kt`).
 Les points sensibles sont marqués `// FRAGILE-OS:` dans le code (`grep -rn "FRAGILE-OS:" app/src`).
+
+## v1.4.0 — ce qui remplace la v1.3.0
+
+- **Ressort** (`core/IslandSpring.kt`) : `MASS = 1`, `STIFFNESS = 320`, `DAMPING = 28` (fraction 0,783, réponse 0,351 s, dépassement ~1,9 %, `MAX_OVERSHOOT = 0,06`, `MAX_STRETCH = 0,045`). La ligne « Animations » ci-dessous (170 / 0,78, présence 420 / 0,62) est **historique v1.3.0** : la présence du nœud utilise aussi le ressort 320 / 28 et l'échange dure 400 ms.
+- **Machine à 4 états** (`core/DynamicIsland.kt`) : `IslandPhase` DORMANT / COMPACT_SINGLE / MINIMAL_DUAL / EXPANDED via `islandPhase(expanded, hasPrimary, hasSecondary)` ; dimensions `IslandMetrics` : pilule 128 × 36 dp, dormant 104 × 36 dp (ou cutout + 28 dp), nœud 36 dp, écart 8 dp, carte 92 % de large, hauteur 140–220 dp, rayon 40 dp, verre 95 %, appui long 300 ms, rubber-band 28 dp, seuils glissement 32 / 34 dp, échelle d'appui 0,96.
+- **Ancre caméra** : `cutoutAnchor(rects, screenW, statusBarHeight, density)` + `DisplayCutout.boundingRects` dans `IslandService.updateMetrics()` ; `IslandView.cutoutCenterXPx / cutoutWidthPx` ; fenêtre décalée sur `islandAnchorCenterXPx()` ; rangée d'état réservée autour de `anchorX`.
+- **Activités** : `ActivityKind` ajoute RIDE, DELIVERY, SCORE, FLIGHT, CHARGING, RINGER, TRANSFER, ACCESSORY, AUTH, BIOMETRIC, PRIVACY_MIC, PRIVACY_CAMERA, PRIVACY_SCREEN ; `LiveActivity` ajoute `badge`, `lane`, `transient` ; `core/SystemEvents.kt` : `pulsesFromSnapshot()` (bannières 4,5 s) ; `core/ArtPalette.kt` : `dominantArtColor()`. La liste des `ActivityKind` de la section v1.2.0 ci-dessous est donc incomplète (historique).
+- **Plein écran / tiroir** : `bandShouldShow(fullscreenDetected, shadeOpen)`, `islandShouldRetreatForShade(shadeOpen)` ; la fenêtre bande OPAQUE est retirée du WindowManager en plein écran (`applyBandPolicy()`) et réajoutée à la sortie ; le tiroir ouvert retire l'île puis la réaffiche à la fermeture.
+- **Repli par inactivité** : `IslandService.INACTIVITY_TIMEOUT_MS = 8000` ; toute carte dépliée (média, notification) se replie seule ; chaque interaction relance le délai.
+- **Captures / tests** : `docs/captures/v1.4.0/` (42 rendus JVM), `V14DynamicIslandTest`, `V14ScreenshotTest` (99 tests au total).
+- Les sections ci-dessous décrivent l'architecture v1.1–v1.3 (toujours vraie pour les fenêtres, la bande, le diagnostic et la sourdine) ; seul le détail « Animations » et la liste d'activités sont dépassés par ce qui précède.
 
 ## Versions
 
 | Élément | Valeur |
 |---|---|
 | Package | `com.hugo.redmagicisland` (stable, ne jamais changer) |
-| versionCode / versionName | 7 / 1.3.0 |
+| versionCode / versionName | 8 / 1.4.0 |
 | minSdk / compileSdk / targetSdk | 31 / 36 / 36 |
 | Kotlin / AGP / Gradle | 2.2.20 / 8.13.2 / 8.14.3 |
 | Compose | BOM 2025.12.01, activity-compose 1.11.0, lifecycle-runtime-compose 2.9.4 |

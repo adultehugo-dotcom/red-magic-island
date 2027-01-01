@@ -5,6 +5,19 @@ Application Android native en Kotlin (overlay système + Compose pour les régla
 
 [![Release](https://img.shields.io/github/v/release/adultehugo-dotcom/red-magic-island)](https://github.com/adultehugo-dotcom/red-magic-island/releases/latest)
 
+## Nouveauté v1.4.0 — réarchitecture Dynamic Island (états, physique, gestes, Live Activities)
+
+Version **1.4.0 (versionCode 8)**, même package `com.hugo.redmagicisland`, même keystore et même signature que la v1.3.0 : l'APK s'installe par-dessus sans perdre les réglages. Détail complet et limites : [`docs/release-v1.4.0.md`](docs/release-v1.4.0.md) (42 captures dans `docs/captures/v1.4.0/`).
+
+- **Surface** : ancre calée sur le vrai `DisplayCutout`, pilule **#000000 pure sans aucun bord** en dormant / compact / nœud ; verre noir **95 %** + reflets internes + liseré spéculaire uniquement en carte ; coins continus du rayon pilule à **40 dp**.
+- **Physique** : ressort masse 1,0 / raideur **320** / amortissement **28** (fraction 0,783, réponse 0,351 s, micro-dépassement ~1,9 %), **étirement directionnel** lié à la vitesse, contenu **échelle 0,85 → 1,0** + **flou 8 px → 0** (RenderNode/RenderEffect), nœud **36 dp** à **8 dp** avec pont visqueux.
+- **Quatre états** : Dormant (collé à la caméra) → Compact simple (pilule 128 × 36 dp) → Minimal double (pilule + nœud détaché) → Étendu (**92 %** de large, **140–220 dp**), testés par `islandPhase()`.
+- **Gestes** : appui simple = ouvrir l'appli / le nœud = 2ᵉ activité ; appui long **> 300 ms** + clic haptique = déplier ; repli par appui extérieur, glissement haut (> 34 dp) ou expiration ; glissement horizontal = échanger ou masquer (l'activité continue) ; échelle **0,96** à l'appui ; **rubber-band** 28 dp.
+- **Modèles** : média (pochette + **onde 6 barres** teintée de la couleur dominante, carte avec badge AirPods, scrubber, précédent / lecture / suivant), navigation (flèche + distance, carte avec voies et fin d'itinéraire), appels (avatar + onde, mute / haut-parleur / raccrocher), minuteur (anneau ambre + `MM:SS` monospace, pause / annuler), **alertes système** (charge, sonnerie, transfert radial, accessoire Bluetooth, paiement NFC, biométrie), **Live Activities** (VTC, livraison, score, vol), **confidentialité** (micro orange, caméra vert, enregistrement d'écran rouge pulsant, partage de connexion, onde vocale). 13 nouveaux scénarios de démo (21 au total).
+- **Bannières éphémères** : charge / sonnerie / accessoire Bluetooth déduits des instantanés réels, affichés 4,5 s puis retirés.
+- **Plein écran & tiroir** : la bande d'état est **masquée** en plein écran (l'appli passe autour de la pilule, aucune zone morte) ; quand le tiroir de notifications s'ouvre, l'île **se retire** puis revient à la fermeture.
+- **Non vérifié sur téléphone** : voir la section « À vérifier sur le téléphone » de `docs/release-v1.4.0.md` (ancre réelle, flou RenderEffect, tiroir, fluidité, événements système réels).
+
 ## Nouveauté v1.3.0 — corrections de la vidéo test (bande + rangée redessinée, zéro doublon, animations Apple)
 
 Version **1.3.0 (versionCode 7)**, même package `com.hugo.redmagicisland`, même keystore et même signature (`f497bdae…a36402`) : l'APK s'installe par-dessus la v1.2.0 sans perdre les réglages. Détail complet et preuves : [`docs/release-v1.3.0.md`](docs/release-v1.3.0.md) (77 tests JUnit, 36 captures).

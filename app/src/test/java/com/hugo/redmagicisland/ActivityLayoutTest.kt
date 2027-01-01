@@ -36,7 +36,7 @@ class ActivityLayoutTest {
         assertEquals(ActivityKind.HOTSPOT, classify(title = "Partage de connexion", label = "Paramètres"))
         assertEquals(ActivityKind.HOTSPOT, classify(pkg = "com.example.tethering", label = "Réseau"))
         assertEquals(ActivityKind.GENERIC, classify(title = "Liste de courses", label = "Notes", progress = true))
-        assertEquals(ActivityKind.GENERIC, classify(title = "Livraison", label = "Suivi"))
+        assertEquals("v1.4.0 : une livraison devient une Live Activity de livraison", ActivityKind.DELIVERY, classify(title = "Livraison", label = "Suivi"))
     }
 
     @Test fun classifierDoesNotTurnMusicIntoNavigationOrTimer() {
@@ -130,6 +130,8 @@ class ActivityLayoutTest {
         assertFalse(LiveActivity(id = "timer", kind = ActivityKind.TIMER).animates())
         assertFalse(LiveActivity(id = "nav", kind = ActivityKind.NAVIGATION).animates())
         assertFalse(LiveActivity(id = "hs", kind = ActivityKind.HOTSPOT).animates())
-        assertFalse(LiveActivity(id = "call", kind = ActivityKind.CALL).animates())
+        // v1.4.0 : un appel vivant anime son onde vocale ; en pause, plus rien.
+        assertTrue(LiveActivity(id = "call", kind = ActivityKind.CALL).animates())
+        assertFalse(LiveActivity(id = "call", kind = ActivityKind.CALL, timerRunning = false).animates())
     }
 }

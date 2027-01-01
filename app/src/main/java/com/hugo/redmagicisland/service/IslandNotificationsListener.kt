@@ -271,6 +271,9 @@ class IslandNotificationsListener : NotificationListenerService() {
         val compact = when (kind) {
             ActivityKind.NAVIGATION -> extractNavCompact(title, text)
             ActivityKind.HOTSPOT -> Regex("(\\d+)\\s*(appareil|device)", RegexOption.IGNORE_CASE).find("$text $title")?.groupValues?.getOrNull(1).orEmpty()
+            ActivityKind.RIDE, ActivityKind.DELIVERY -> extractNavCompact(title, text)
+            ActivityKind.SCORE -> extractScore("$title $text") ?: ""
+            ActivityKind.FLIGHT -> Regex("(?:porte|gate)\\s*([A-Z]?\\d+)", RegexOption.IGNORE_CASE).find("$title $text")?.groupValues?.getOrNull(1).orEmpty()
             ActivityKind.GENERIC -> extractScore("$title $text") ?: ""
             ActivityKind.MUSIC -> ""
             else -> ""
@@ -290,7 +293,7 @@ class IslandNotificationsListener : NotificationListenerService() {
             glyph = icon,
             accent = n.color.takeIf { it != 0 } ?: 0,
             timerCountDown = asCountDown && (kind == ActivityKind.TIMER || hasChrono),
-            timerEndElapsedMs = if (kind == ActivityKind.TIMER || kind == ActivityKind.CALL || kind == ActivityKind.RECORDING) timerBase else 0L,
+            timerEndElapsedMs = if (kind == ActivityKind.TIMER || kind == ActivityKind.CALL || kind == ActivityKind.RECORDING || kind == ActivityKind.PRIVACY_SCREEN) timerBase else 0L,
             timerRunning = true,
             progress = progress,
             contentIntent = contentIntent,

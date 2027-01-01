@@ -113,15 +113,16 @@ class V13CorrectionsTest {
         assertTrue("léger dépassement 0,5–4 % (obtenu $peak)", peak in 0.005f..0.04f)
         assertTrue("pic autour de 0,25–0,42 s (obtenu $at)", at in 0.25f..0.42f)
         val settle = IslandSpring.settlingTimeSec(0.01f)
-        assertTrue("stabilisation 0,40–0,65 s (obtenu $settle)", settle in 0.40f..0.65f)
+        assertTrue("stabilisation 0,28–0,45 s (obtenu $settle)", settle in 0.28f..0.45f)
         val settle2 = IslandSpring.settlingTimeSec(0.02f)
-        assertTrue("retour visuel ~0,4–0,6 s (obtenu $settle2)", settle2 in 0.35f..0.62f)
-        // Aucun saut : pas de pas > 3 % de la course entre deux images à 120 Hz (8,3 ms).
+        assertTrue("retour visuel ~0,22–0,36 s (obtenu $settle2)", settle2 in 0.22f..0.36f)
+        // Aucun saut : pas de pas > 25 % de la course entre deux images à 120 Hz (8,3 ms).
+        // (ressort v1.4 plus vif : ~21 % au premier pas, contre ~13 % avec l'ancien 170.)
         var prev = IslandSpring.sample(0f)
         var t = 0.008f
         while (t < 0.6f) {
             val cur = IslandSpring.sample(t)
-            assertTrue("saut detecte a t=$t : ${kotlin.math.abs(cur - prev)}", kotlin.math.abs(cur - prev) < 0.20f)
+            assertTrue("saut detecte a t=$t : ${kotlin.math.abs(cur - prev)}", kotlin.math.abs(cur - prev) < 0.25f)
             prev = cur
             t += 0.008f
         }
@@ -129,8 +130,14 @@ class V13CorrectionsTest {
     }
 
     @Test fun springConstantsMatchTheDesign() {
-        assertEquals(170f, IslandSpring.STIFFNESS, 0.001f)
-        assertEquals(0.78f, IslandSpring.DAMPING_RATIO, 0.001f)
+        // v1.4.0 : masse 1,0 ; raideur 320 ; amortissement 28 (fraction 0,783 ; réponse 0,351 s).
+        assertEquals(1f, IslandSpring.MASS, 0.0001f)
+        assertEquals(320f, IslandSpring.STIFFNESS, 0.001f)
+        assertEquals(28f, IslandSpring.DAMPING, 0.001f)
+        assertEquals(0.7826f, IslandSpring.DAMPING_RATIO, 0.002f)
+        assertEquals(0.351f, IslandSpring.responseSec(), 0.002f)
+        assertTrue(IslandSpring.responseSec() in 0.35f..0.45f)
+        assertTrue(IslandSpring.dampingFraction() in 0.78f..0.85f)
         assertEquals(0.06f, IslandSpring.MAX_OVERSHOOT, 0.0001f)
     }
 }
