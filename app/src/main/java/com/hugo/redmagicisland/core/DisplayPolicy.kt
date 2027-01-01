@@ -1,0 +1,135 @@
+package com.hugo.redmagicisland.core
+
+/** Type de fenêtre réellement utilisé pour l'île. */
+enum class IslandWindowType(val label: String) {
+    ACCESSIBILITY("TYPE_ACCESSIBILITY_OVERLAY"),
+    APPLICATION("TYPE_APPLICATION_OVERLAY"),
+}
+
+/**
+ * Plan d'affichage : le type accessibilité d'abord (si le service d'accessibilité est connecté),
+ * puis le repli overlay classique (si « Afficher par-dessus les autres applis » est autorisé).
+ */
+fun planWindowTypes(accessibilityConnected: Boolean, canDrawOverlays: Boolean): List<IslandWindowType> {
+    val out = ArrayList<IslandWindowType>(2)
+    if (accessibilityConnected) out.add(IslandWindowType.ACCESSIBILITY)
+    if (canDrawOverlays) out.add(IslandWindowType.APPLICATION)
+    return out
+}
+
+data class OverlayAttemptResult<H>(
+    val usedType: IslandWindowType?,
+    val usedHost: H?,
+    /** Dernière erreur rencontrée : celle du type utilisé en cas de succès après repli, sinon la dernière tentative. */
+    val error: String?,
+)
+
+fun errorText(type: IslandWindowType, t: Throwable): String {
+    val msg = t.message?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+    return "${type.label} refusé : ${t.javaClass.simpleName}$msg"
+}
+
+/**
+ * Exécute le plan dans l'ordre : pour chaque type, demande l'hôte (Context + WindowManager) correspondant,
+ * tente l'ajout, et en cas de refus ou d'hôte absent passe au type suivant.
+ * Le premier refus est conservé comme [OverlayAttemptResult.error] même si le repli réussit,
+ * pour que la Preuve d'affichage montre pourquoi le type accessibilité n'a pas été utilisé.
+ */
+fun <H> runOverlayPlan(
+    plan: List<IslandWindowType>,
+    hostFor: (IslandWindowType) -> H?,
+    add: (IslandWindowType, H) -> Boolean,
+    onError: (IslandWindowType, String) -> Unit = { _, _ -> },
+): OverlayAttemptResult<H> {
+    var lastError: String? = null
+    for (type in plan) {
+        val host = hostFor(type)
+        if (host == null) {
+            val err = "${type.label} indisponible : WindowManager du service absent"
+            lastError = err
+            onError(type, err)
+            continue
+        }
+        val err: String? = try {
+            if (add(type, host)) null else "${type.label} refusé : ajout de fenêtre échoué"
+        } catch (t: Throwable) {
+            errorText(type, t)
+        }
+        if (err == null) return OverlayAttemptResult(type, host, lastError)
+        lastError = err
+        onError(type, err)
+    }
+    return OverlayAttemptResult(null, null, lastError)
+}
+
+/** Verdict honnête de la Preuve d'affichage, calculé à partir de l'état réel de la vue et des couches mesurées. */
+data class DisplayVerdict(
+    val typeLabel: String,
+    /** true seulement si une vue existe, est attachée, visible (isShown) et windowVisibility == VISIBLE. */
+    val windowLive: Boolean,
+    /** true/false seulement si la fenêtre est réellement affichée ET que les deux couches sont mesurées ; sinon null. */
+    val aboveStatusBar: Boolean?,
+    val placement: String,
+)
+
+/**
+ * @param windowVisibility View.VISIBLE = 0, View.INVISIBLE = 4, View.GONE = 8 (valeurs Android).
+ * @param islandLayer couche de la fenêtre de l'île lue dans AccessibilityWindowInfo (service d'accessibilité).
+ * @param statusBarLayer couche de la fenêtre de la barre d'état lue dans AccessibilityWindowInfo.
+ */
+fun computeDisplayVerdict(
+    islandEnabled: Boolean,
+    hasView: Boolean,
+    attached: Boolean,
+    shown: Boolean,
+    windowVisibility: Int,
+    type: IslandWindowType?,
+    forceBelowStatusBar: Boolean,
+    lastError: String?,
+    statusBarVisible: Boolean?,
+    islandLayer: Int?,
+    statusBarLayer: Int?,
+    hasMask: Boolean,
+): DisplayVerdict {
+    val rawTypeLabel = when (type) {
+        IslandWindowType.ACCESSIBILITY -> "TYPE_ACCESSIBILITY_OVERLAY (accessibilité)"
+        IslandWindowType.APPLICATION -> "TYPE_APPLICATION_OVERLAY (classique)"
+        null -> "aucune"
+    }
+    val live = hasView && attached && shown && windowVisibility == 0
+    // « Au-dessus de la barre d'état » n'est mesuré que par les couches réelles lues par le service
+    // d'accessibilité, et seulement pour une fenêtre d'accessibilité réellement affichée.
+    val layersMeasured = live && islandLayer != null && statusBarLayer != null
+    val measuredAbove: Boolean? = when {
+        !live -> null
+        type == IslandWindowType.ACCESSIBILITY && forceBelowStatusBar -> false
+        type == IslandWindowType.ACCESSIBILITY && layersMeasured -> islandLayer!! > statusBarLayer!!
+        else -> null
+    }
+    val overStatus = type == IslandWindowType.ACCESSIBILITY && !forceBelowStatusBar
+    val placement = when {
+        !hasView && !islandEnabled -> "île désactivée (aucune fenêtre)"
+        !hasView && lastError != null -> "échec d'affichage : $lastError"
+        !hasView -> "aucune fenêtre (île masquée ou service arrêté)"
+        !attached -> "fenêtre créée mais pas attachée à l'écran"
+        type == IslandWindowType.ACCESSIBILITY && forceBelowStatusBar ->
+            "sous la barre d'état (repli vérifié : la fenêtre d'accessibilité reste sous la barre)"
+        overStatus -> when (measuredAbove) {
+            true -> buildString {
+                append("au-dessus de la barre d'état (accessibilité, couche $islandLayer > couche barre $statusBarLayer)")
+                if (statusBarVisible == false) append(" — barre d'état déjà masquée par le système")
+                else if (hasMask) append(" — barre réelle recouverte par un masque noir")
+            }
+            false -> "SOUS la barre d'état (couche île $islandLayer ≤ couche barre $statusBarLayer)"
+            null -> "type accessibilité : ordre des couches non vérifié (île=${islandLayer ?: "?"}, barre=${statusBarLayer ?: "?"})"
+        }
+        else -> if (statusBarVisible == false) "en haut de l'écran (barre d'état masquée par le système)"
+        else "sous la barre d'état (repli visible, pas par-dessus)"
+    }
+    return DisplayVerdict(
+        typeLabel = if (hasView) rawTypeLabel else "aucune",
+        windowLive = live,
+        aboveStatusBar = measuredAbove,
+        placement = placement,
+    )
+}

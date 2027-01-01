@@ -23,7 +23,8 @@ object Prefs {
 
     var islandEnabled: Boolean
         get() = p().getBoolean(K_ENABLED, false)
-        set(v) { p().edit().putBoolean(K_ENABLED, v).apply() }
+        // commit() : l'intention de Hugo doit survivre à un arrêt immédiat du processus.
+        set(v) { p().edit().putBoolean(K_ENABLED, v).commit() }
 
     var demoMode: Boolean
         get() = p().getBoolean(K_DEMO, false)

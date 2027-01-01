@@ -7,8 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.provider.Settings
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
+import com.hugo.redmagicisland.core.IslandWindowType
 import com.hugo.redmagicisland.data.Repository
 
 /** Résultat d'une lecture réelle des fenêtres affichées (via le service d'accessibilité). */
@@ -33,14 +35,23 @@ data class WindowProbe(
  * d'ajouter ce type de fenêtre (app-op OP_CREATE_ACCESSIBILITY_OVERLAY) et permet de vérifier
  * réellement l'ordre des couches et la visibilité de la barre d'état.
  *
+ * Il détient aussi le SEUL WindowManager autorisé à ajouter, mettre à jour et retirer les fenêtres
+ * TYPE_ACCESSIBILITY_OVERLAY : celui obtenu depuis ce service d'accessibilité lui-même (son Context
+ * et son WindowManager portent le jeton d'accessibilité). IslandService les utilise via [OverlayHost].
+ *
  * FRAGILE-OS: si RedMagic OS change ce comportement, le service se contente d'informer
  * IslandService (repli automatique sur TYPE_APPLICATION_OVERLAY placé sous la barre d'état).
  */
 class IslandAccessibilityService : AccessibilityService() {
 
+    /** WindowManager de CE service : porte le jeton d'accessibilité (mWindowToken). */
+    @Volatile private var overlayWm: WindowManager? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         ensureFlags()
+        // À appeler sur le service d'accessibilité LUI-MÊME : c'est ce qui attache le jeton d'accessibilité.
+        overlayWm = try { getSystemService(WindowManager::class.java) } catch (_: Throwable) { null }
         connected = true
         instance = this
         try {
@@ -66,7 +77,13 @@ class IslandAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
+        // Retire proprement les fenêtres de l'île créées avec notre WindowManager, tant que la connexion existe.
+        try {
+            IslandService.onAccessibilityDisconnecting()
+        } catch (_: Throwable) {
+        }
         connected = false
+        overlayWm = null
         if (instance === this) instance = null
         try {
             IslandService.onAccessibilityChanged()
@@ -76,7 +93,12 @@ class IslandAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        try {
+            IslandService.onAccessibilityDisconnecting()
+        } catch (_: Throwable) {
+        }
         connected = false
+        overlayWm = null
         if (instance === this) instance = null
         try {
             IslandService.onAccessibilityChanged()
@@ -89,6 +111,18 @@ class IslandAccessibilityService : AccessibilityService() {
         @Volatile var connected: Boolean = false
             private set
         @Volatile private var instance: IslandAccessibilityService? = null
+
+        /**
+         * Hôte des fenêtres d'accessibilité : Context + WindowManager DU service d'accessibilité.
+         * null si le service n'est pas connecté. IslandService ne doit jamais utiliser son propre
+         * WindowManager pour TYPE_ACCESSIBILITY_OVERLAY (jeton nul → BadTokenException).
+         */
+        fun host(): OverlayHost? {
+            val svc = instance ?: return null
+            if (!connected) return null
+            val wm = svc.overlayWm ?: return null
+            return OverlayHost(svc, wm, IslandWindowType.ACCESSIBILITY)
+        }
 
         fun componentName(ctx: Context): ComponentName =
             ComponentName(ctx, IslandAccessibilityService::class.java)
@@ -155,7 +189,12 @@ class IslandAccessibilityService : AccessibilityService() {
                     statusVisible = true
                     statusLayer = layer
                 }
-                if (title == "RedMagicIsland") islandLayer = layer
+                // La fenêtre de l'île porte le titre « RedMagicIsland » (le masque et le tap extérieur sont exclus).
+                if (title == "RedMagicIsland" ||
+                    (title.startsWith("RedMagicIsland") && !title.contains("Mask") && !title.contains("Outside"))
+                ) {
+                    islandLayer = layer
+                }
             }
             return WindowProbe(
                 statusBarWindowVisible = statusVisible,

@@ -88,6 +88,10 @@ data class DisplayProof(
     val statusBarLayer: Int? = null,
     val aboveStatusBar: Boolean? = null,
     val placement: String = "aucune fenêtre",
+    /** true seulement si la vue existe, est attachée, visible (isShown) et windowVisibility VISIBLE. */
+    val windowLive: Boolean = false,
+    /** Liste brute des fenêtres lues par le service d'accessibilité (types, titres, bornes, couches). */
+    val probeRaw: String = "",
 ) {
     private fun ouiNon(b: Boolean): String = if (b) "oui" else "non"
 
@@ -118,6 +122,7 @@ data class DisplayProof(
             false -> "NON"
             null -> "non vérifié"
         },
+        "Fenêtres vues (accessibilité)" to probeRaw.ifEmpty { "—" },
         "Placement retenu" to placement,
     )
 }
