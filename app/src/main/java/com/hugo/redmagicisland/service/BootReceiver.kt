@@ -14,7 +14,10 @@ class BootReceiver : BroadcastReceiver() {
             val action = intent?.action ?: return
             if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
             if (!Prefs.islandEnabled) return
-            if (!Settings.canDrawOverlays(context)) return
+            // L'île peut s'afficher soit par le service d'accessibilité (au-dessus de la barre d'état),
+            // soit par l'overlay classique (sous la barre d'état).
+            val canShow = Settings.canDrawOverlays(context) || IslandAccessibilityService.isEnabledInSettings(context)
+            if (!canShow) return
             IslandService.start(context)
         } catch (_: Throwable) {
             // FRAGILE-OS: Android 15+ peut bloquer un FGS lancé depuis BOOT_COMPLETED ; l'île sera relancée à l'ouverture de l'appli.

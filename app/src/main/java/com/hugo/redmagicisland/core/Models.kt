@@ -68,6 +68,60 @@ data class ModuleDiag(
     val checkedAt: Long = System.currentTimeMillis(),
 )
 
+/** Preuve réelle d'affichage de l'île (pas seulement « wm.addView n'a pas planté »). */
+data class DisplayProof(
+    val windowType: String = "aucune",
+    val accessibilityConnected: Boolean = false,
+    val attached: Boolean = false,
+    val shown: Boolean = false,
+    val windowVisibility: Int = -1,
+    val size: String = "",
+    val topY: Int = 0,
+    val statusBarHeight: Int = 0,
+    val screenW: Int = 0,
+    val screenH: Int = 0,
+    val lastError: String? = null,
+    val policyControl: String = "",
+    val statusBarVisible: Boolean? = null,
+    val statusBarSource: String = "",
+    val islandLayer: Int? = null,
+    val statusBarLayer: Int? = null,
+    val aboveStatusBar: Boolean? = null,
+    val placement: String = "aucune fenêtre",
+) {
+    private fun ouiNon(b: Boolean): String = if (b) "oui" else "non"
+
+    /** Lignes prêtes pour la carte « Preuve d'affichage » du Diagnostic. */
+    fun lines(): List<Pair<String, String>> = listOf(
+        "Type de fenêtre" to windowType,
+        "Service d'accessibilité" to if (accessibilityConnected) "connecté" else "non connecté",
+        "Fenêtre attachée (isAttachedToWindow)" to ouiNon(attached),
+        "Visible (isShown)" to ouiNon(shown),
+        "windowVisibility" to when (windowVisibility) {
+            0 -> "VISIBLE (0)"
+            4 -> "INVISIBLE (4)"
+            8 -> "GONE (8)"
+            else -> "inconnu ($windowVisibility)"
+        },
+        "Taille / position" to size.ifEmpty { "—" },
+        "Écran / barre d'état" to "${screenW}×${screenH} px, barre ${statusBarHeight}px, topY ${topY}px",
+        "Dernière erreur addView" to (lastError ?: "aucune"),
+        "policy_control brut" to policyControl.ifEmpty { "(vide)" },
+        "Barre d'état réellement visible" to when (statusBarVisible) {
+            true -> "OUI"
+            false -> "NON"
+            null -> "inconnue"
+        } + (if (statusBarSource.isNotBlank()) " — $statusBarSource" else ""),
+        "Couches (accessibilité)" to "île ${islandLayer?.toString() ?: "?"} / barre d'état ${statusBarLayer?.toString() ?: "?"}",
+        "Au-dessus de la barre d'état" to when (aboveStatusBar) {
+            true -> "OUI"
+            false -> "NON"
+            null -> "non vérifié"
+        },
+        "Placement retenu" to placement,
+    )
+}
+
 /** Ordre des vues de l'île. */
 enum class IslandState { COLLAPSED, STATUS, MEDIA }
 
