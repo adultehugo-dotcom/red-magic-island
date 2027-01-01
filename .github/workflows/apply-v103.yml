@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l _parts
-          cat _parts/IslandService.kt.1 _parts/IslandService.kt.2 _parts/IslandService.kt.3 > app/src/main/java/com/hugo/redmagicisland/service/IslandService.kt
+          cat _parts/IslandService.kt.1 _parts/IslandService.kt.2 _parts/IslandService.kt.3 _parts/IslandService.kt.4 > app/src/main/java/com/hugo/redmagicisland/service/IslandService.kt
           cat _parts/IslandView.kt.1 _parts/IslandView.kt.2 > app/src/main/java/com/hugo/redmagicisland/overlay/IslandView.kt
           cat _parts/Modules.kt.1 _parts/Modules.kt.2 > app/src/main/java/com/hugo/redmagicisland/data/Modules.kt
           rm -rf _parts
