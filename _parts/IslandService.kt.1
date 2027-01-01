@@ -1,0 +1,221 @@
+package com.hugo.redmagicisland.service
+
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Display
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.hugo.redmagicisland.R
+import com.hugo.redmagicisland.core.DisplayProof
+import com.hugo.redmagicisland.core.IslandState
+import com.hugo.redmagicisland.core.IslandWindowType
+import com.hugo.redmagicisland.core.Prefs
+import com.hugo.redmagicisland.core.computeDisplayVerdict
+import com.hugo.redmagicisland.core.formatRemovalError
+import com.hugo.redmagicisland.core.planWindowTypes
+import com.hugo.redmagicisland.core.runOverlayPlan
+import com.hugo.redmagicisland.data.MediaCommand
+import com.hugo.redmagicisland.data.Repository
+import com.hugo.redmagicisland.overlay.IslandView
+import com.hugo.redmagicisland.overlay.StatusBarMaskView
+import com.hugo.redmagicisland.ui.MainActivity
+
+/**
+ * Service de premier plan de l'île (specialUse) :
+ * - fenêtre de l'île : TYPE_ACCESSIBILITY_OVERLAY (couche 31, AU-DESSUS de la barre d'état)
+ *   quand le service d'accessibilité est connecté ; sinon repli automatique sur
+ *   TYPE_APPLICATION_OVERLAY placé SOUS la barre d'état pour rester visible ;
+ * - masque noir au-dessus de la vraie barre d'état (uniquement en mode accessibilité) pour que
+ *   la capsule repliée soit seule visible en haut, avec un trou transparent sous l'île ;
+ * - seconde fenêtre transparente plein écran, active seulement quand l'île est étirée ;
+ * - ticker 1 Hz seulement quand l'île est étirée ou qu'un média joue, sinon réveil à la minute ;
+ * - auto-diagnostic au démarrage, à chaque allumage d'écran et une fois par heure ;
+ * - « Preuve d'affichage » réelle : attachement, visibilité, type de fenêtre, couches réelles,
+ *   barre d'état réellement visible, dernière erreur d'ajout ;
+ * - masquée quand l'écran est éteint ou verrouillé.
+ */
+class IslandService : Service(), IslandView.Host {
+
+    companion object {
+        const val ACTION_START = "com.hugo.redmagicisland.action.START"
+        const val ACTION_STOP = "com.hugo.redmagicisland.action.STOP"
+        const val ACTION_TOGGLE_HIDE = "com.hugo.redmagicisland.action.TOGGLE_HIDE"
+
+        const val NOTIF_ID_PERSISTENT = 1001
+        const val NOTIF_ID_ALERT = 1002
+        const val CHANNEL_PERSISTENT = "island_persistent"
+        const val CHANNEL_ALERT = "island_alert"
+
+        const val ALERT_TEXT = "Red Magic Island n'est plus compatible avec la nouvelle mise à jour de ton téléphone. Demande à Freebuff de modifier l'application pour l'adapter."
+
+        const val MASK_TITLE = "RedMagicIslandMask"
+        const val ISLAND_TITLE = "RedMagicIsland"
+        const val OUTSIDE_TITLE = "RedMagicIslandOutside"
+
+        @Volatile var isRunning: Boolean = false
+            private set
+        @Volatile var overlayAttached: Boolean = false
+            private set
+        /** Dernière preuve réelle d'affichage, lue par le Diagnostic et l'Accueil. */
+        @Volatile var displayProof: DisplayProof = DisplayProof()
+            private set
+        /** Raison + pile d'appels du dernier retrait de fenêtre en échec (conservée hors service). */
+        @Volatile var lastRemoveError: String? = null
+
+        @Volatile private var instance: IslandService? = null
+        @Volatile private var appCtx: Context? = null
+
+        fun start(ctx: Context) {
+            appCtx = ctx.applicationContext
+            try {
+                ContextCompat.startForegroundService(ctx, Intent(ctx, IslandService::class.java).setAction(ACTION_START))
+            } catch (_: Throwable) {
+                // FRAGILE-OS: Android 15+ peut refuser un démarrage en arrière-plan ; l'appli relance depuis l'activité.
+            }
+        }
+
+        fun stop(ctx: Context) {
+            try {
+                ctx.stopService(Intent(ctx, IslandService::class.java))
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun toggleHide(ctx: Context) {
+            try {
+                ctx.startService(Intent(ctx, IslandService::class.java).setAction(ACTION_TOGGLE_HIDE))
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** Appelé quand le service d'accessibilité se connecte ou se déconnecte. */
+        fun onAccessibilityChanged() {
+            Handler(Looper.getMainLooper()).post {
+                val i = instance
+                if (i != null) {
+                    i.handleAccessibilityChanged()
+                } else {
+                    val c = appCtx ?: return@post
+                    try {
+                        Prefs.init(c)
+                        if (IslandAccessibilityService.connected && Prefs.islandEnabled) start(c)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+
+        /**
+         * Force une mise à jour immédiate de la preuve d'affichage (ouverture de l'onglet Diagnostic).
+         * Service arrêté : la preuve est reconstruite avec une sonde FRAÎCHE du service d'accessibilité.
+         * Sinon elle garderait l'instantané pris pendant le retrait des fenêtres (vue déjà oubliée,
+         * fenêtre encore listée le temps du retrait différé) et afficherait « aucune fenêtre » à tort.
+         */
+        fun refreshDisplayProofNow() {
+            val i = instance
+            if (i != null) {
+                Handler(Looper.getMainLooper()).post {
+                    i.updateDisplayProof()
+                    Repository.runDiagnostics()
+                }
+                return
+            }
+            displayProof = buildStoppedProof()
+            try {
+                Repository.runDiagnostics()
+            } catch (_: Throwable) {
+            }
+        }
+
+        private fun readPolicyControlStatic(ctx: Context?): String = try {
+            if (ctx == null) "" else Settings.Global.getString(ctx.contentResolver, "policy_control") ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+
+        /** Preuve honnête quand IslandService ne tourne pas : uniquement la sonde réelle des fenêtres. */
+        private fun buildStoppedProof(): DisplayProof {
+            val ctx = appCtx
+            val prev = displayProof
+            val probe = IslandAccessibilityService.probeWindows()
+            val dm = try { ctx?.resources?.displayMetrics } catch (_: Throwable) { null }
+            val enabled = try { Prefs.islandEnabled } catch (_: Throwable) { false }
+            val statusVisible: Boolean? = when {
+                probe.statusBarWindowVisible -> true
+                probe.listAvailable -> false
+                else -> prev.statusBarVisible
+            }
+            val statusSource = when {
+                probe.statusBarWindowVisible -> "fenêtre système visible (${probe.source})"
+                probe.listAvailable -> "aucune fenêtre de barre d'état visible (${probe.source})"
+                else -> "indisponible — ${probe.source}"
+            }
+            val seen = probe.islandLayer != null
+            val verdict = computeDisplayVerdict(
+                islandEnabled = enabled,
+                hasView = false,
+                attached = false,
+                shown = false,
+                windowVisibility = View.GONE,
+                type = null,
+                forceBelowStatusBar = false,
+                lastError = prev.lastError,
+                statusBarVisible = statusVisible,
+                islandLayer = probe.islandLayer,
+                statusBarLayer = probe.statusBarLayer,
+                hasMask = false,
+                islandSeenByAccessibility = seen,
+                lastRemoveError = lastRemoveError,
+            )
+            return DisplayProof(
+                windowType = verdict.typeLabel,
+                accessibilityConnected = IslandAccessibilityService.connected,
+                attached = false,
+                shown = false,
+                windowVisibility = View.GONE,
+                size = "",
+                topY = prev.topY,
+                statusBarHeight = prev.statusBarHeight,
+                screenW = dm?.widthPixels ?: prev.screenW,
+                screenH = dm?.heightPixels ?: prev.screenH,
+                lastError = prev.lastError,
+                policyControl = readPolicyControlStatic(ctx),
+                statusBarVisible = statusVisible,
+                statusBarSource = statusSource,
+                islandLayer = probe.islandLayer,
+                statusBarLayer = probe.statusBarLayer,
+                aboveStatusBar = verdict.aboveStatusBar,
+                placement = verdict.placement,
+                windowLive = false,
+                probeRaw = probe.raw,
+                probeIslandSeen = seen,
+                lastRemoveError = lastRemoveError,
+            )
+        }
+
