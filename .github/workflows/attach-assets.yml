@@ -1,7 +1,7 @@
 name: Attach release assets (v1.3.0)
 
-# Reconstruit l'APK release signé (tests inclus), vérifie la signature, puis l'attache à la release v1.3.0
-# avec les captures de docs/captures/v1.3.0/ (régénérées par les tests Robolectric).
+# Reconstruit l'APK release signé (tests inclus), vérifie la signature, met à jour les notes,
+# puis attache à la release v1.3.0 l'APK et les captures de docs/captures/v1.3.0/.
 on:
   workflow_dispatch:
 
@@ -23,33 +23,7 @@ jobs:
           gradle-version: "8.14.3"
 
       - name: Tests unitaires + captures (rendus JVM du vrai IslandView)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set +e
-          gradle --no-daemon --console=plain testDebugUnitTest > /tmp/test.log 2>&1
-          RC=$?
-          tail -n 60 /tmp/test.log
-          if [ "$RC" -ne 0 ]; then
-            {
-              echo "EXIT=$RC"
-              tail -n 150 /tmp/test.log
-              for f in app/build/test-results/testDebugUnitTest/*.xml; do
-                [ -f "$f" ] || continue
-                echo "=== $f"
-                head -c 30000 "$f"
-                echo
-              done
-            } > /tmp/ci-failure.log 2>&1
-            B64=$(base64 -w0 /tmp/ci-failure.log)
-            SHA=$(gh api "repos/${{ github.repository }}/contents/ci-failure.log" --jq .sha 2>/dev/null || true)
-            if [ -n "$SHA" ]; then
-              gh api -X PUT "repos/${{ github.repository }}/contents/ci-failure.log" -f message="ci: rapport echec" -f content="$B64" -f sha="$SHA" >/dev/null || true
-            else
-              gh api -X PUT "repos/${{ github.repository }}/contents/ci-failure.log" -f message="ci: rapport echec" -f content="$B64" >/dev/null || true
-            fi
-          fi
-          exit "$RC"
+        run: gradle --no-daemon testDebugUnitTest
 
       - name: Lint Android
         run: gradle --no-daemon lintDebug
@@ -71,8 +45,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v1.3.0"
-          gh release view "$TAG" >/dev/null 2>&1 || \
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Red Magic Island v1.3.0" --notes-file docs/release-v1.3.0.md
+          else
             gh release create "$TAG" --title "Red Magic Island v1.3.0" --notes-file docs/release-v1.3.0.md
+          fi
           gh release upload "$TAG" red-magic-island-1.3.0.apk --clobber
           shopt -s nullglob
           FILES=(docs/captures/v1.3.0/*.jpg)
