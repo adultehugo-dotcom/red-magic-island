@@ -1,6 +1,6 @@
-name: Attach release assets (v1.0.0)
+name: Attach release assets (v1.0.1)
 
-# Reconstruit l'APK release signé et régénère les captures, puis les attache à la release v1.0.0.
+# Reconstruit l'APK release signé et régénère les captures, puis les attache à la release v1.0.1.
 on:
   push:
     branches:
@@ -29,8 +29,7 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
-      - name: Captures (rendus JVM du vrai IslandView)
-        continue-on-error: true
+      - name: Tests unitaires + captures (rendus JVM du vrai IslandView)
         run: gradle --no-daemon testDebugUnitTest
 
       - name: APK release signé
@@ -40,16 +39,16 @@ jobs:
         run: |
           BT="$ANDROID_HOME/build-tools/36.0.0"
           "$BT/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
-          cp app/build/outputs/apk/release/app-release.apk red-magic-island-1.0.0.apk
+          cp app/build/outputs/apk/release/app-release.apk red-magic-island-1.0.1.apk
 
-      - name: Publier APK et captures dans la release v1.0.0
+      - name: Publier APK et captures dans la release v1.0.1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.0"
+          TAG="v1.0.1"
           gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "Red Magic Island v1.0.0" --notes "APK release signé et captures, construits par GitHub Actions."
-          gh release upload "$TAG" red-magic-island-1.0.0.apk --clobber
+            gh release create "$TAG" --title "Red Magic Island v1.0.1" --notes "Correctif : île affichée au-dessus de la barre d'état (service d'accessibilité, TYPE_ACCESSIBILITY_OVERLAY + masque) et fin des fausses alertes de compatibilité. APK release signé et captures, construits par GitHub Actions."
+          gh release upload "$TAG" red-magic-island-1.0.1.apk --clobber
           shopt -s nullglob
           FILES=(docs/captures/*.jpg)
           if [ ${#FILES[@]} -gt 0 ]; then
