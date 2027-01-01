@@ -3,7 +3,6 @@ package com.hugo.redmagicisland.ui
 import android.Manifest
 import android.content.Context
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -38,11 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -61,17 +62,21 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hugo.redmagicisland.core.DemoData
 import com.hugo.redmagicisland.core.IslandState
 import com.hugo.redmagicisland.core.ModuleDiag
 import com.hugo.redmagicisland.core.Prefs
 import com.hugo.redmagicisland.core.StatusMode
 import com.hugo.redmagicisland.data.Repository
+import android.provider.Settings
+import androidx.compose.runtime.collectAsState
 import com.hugo.redmagicisland.overlay.IslandView
+import com.hugo.redmagicisland.service.IslandAccessibilityService
 import com.hugo.redmagicisland.service.IslandNotificationsListener
 import com.hugo.redmagicisland.service.IslandService
 import com.hugo.redmagicisland.util.SystemActions
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val Fond = Color(0xFF0A0C12)
 private val Carte = Color(0xFF151A28)
@@ -115,6 +120,7 @@ fun IslandApp(openDiag: Boolean) {
     var tab by remember { mutableIntStateOf(if (openDiag) 2 else 0) }
     var refresh by remember { mutableIntStateOf(0) }
     val diag by Repository.diag.collectAsState()
+    val broken by Repository.broken.collectAsState()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -172,6 +178,18 @@ private fun HomeTab(refresh: Int, onRefresh: () -> Unit, goTo: (Int) -> Unit) {
     var demo by remember(refresh) { mutableStateOf(Prefs.demoMode) }
     var message by remember { mutableStateOf<String?>(null) }
 
+    // L'interrupteur suit l'intention de Hugo (Prefs), pas l'état du service : si le système
+    // arrête le service, l'interrupteur reste allumé et l'appli relance le service.
+    LaunchedEffect(enabled) {
+        while (enabled) {
+            if (!IslandService.isRunning) {
+                IslandService.start(ctx)
+            }
+            delay(1500)
+            onRefresh()
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -197,19 +215,20 @@ private fun HomeTab(refresh: Int, onRefresh: () -> Unit, goTo: (Int) -> Unit) {
                     Text("Afficher l'île", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
                     Text(
                         when {
-                            enabled && IslandService.isRunning && IslandService.overlayAttached -> "Île active par-dessus les applis"
-                            enabled && IslandService.isRunning -> "Service lancé, en attente de l'autorisation d'affichage"
-                            enabled -> "Démarrage…"
-                            else -> "Île désactivée"
+                            !enabled -> "Île désactivée"
+                            IslandService.isRunning && IslandService.displayProof.attached && IslandService.displayProof.shown ->
+                                "Île active — " + IslandService.displayProof.placement
+                            IslandService.isRunning -> "Service lancé, fenêtre en attente d'affichage"
+                            else -> "Démarrage… relance du service"
                         },
                         color = TexteDoux, fontSize = 13.sp,
                     )
                 }
-                Switch(checked = enabled && IslandService.isRunning, onCheckedChange = { on ->
+                Switch(checked = enabled, onCheckedChange = { on ->
                     Prefs.islandEnabled = on
                     if (on) {
-                        if (!Settings.canDrawOverlays(ctx)) {
-                            message = "Autorise d'abord « Afficher par-dessus les autres applis » (onglet Réglages)."
+                        if (!Settings.canDrawOverlays(ctx) && !SystemActions.hasAccessibilityEnabled(ctx)) {
+                            message = "Autorise « Afficher par-dessus les autres applis » (onglet Réglages)."
                         }
                         IslandService.start(ctx)
                     } else {
@@ -249,9 +268,11 @@ private fun HomeTab(refresh: Int, onRefresh: () -> Unit, goTo: (Int) -> Unit) {
             Text("Autorisations", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(8.dp))
             val overlay = Settings.canDrawOverlays(ctx)
+            val a11y = SystemActions.hasAccessibilityEnabled(ctx)
             val listener = IslandNotificationsListener.hasAccess(ctx)
             val batt = SystemActions.isIgnoringBattery(ctx)
             PermLine("Affichage par-dessus les autres applis", overlay, "Accordée", "Manquante")
+            PermLine("Affichage au-dessus de la barre d'état (accessibilité)", a11y, "Accordé", "Manquant")
             PermLine("Accès aux notifications", listener, "Accordé", "Manquant")
             PermLine("Batterie sans restriction", batt, "Accordée", "Manquante")
             Spacer(Modifier.height(8.dp))
@@ -314,6 +335,8 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
     val listener = IslandNotificationsListener.hasAccess(ctx)
     val batt = SystemActions.isIgnoringBattery(ctx)
     val writeSecure = SystemActions.hasWriteSecure(ctx)
+    val a11yEnabled = SystemActions.hasAccessibilityEnabled(ctx)
+    val a11yConnected = IslandAccessibilityService.connected
     val phone = SystemActions.hasPhoneState(ctx)
     val bt = SystemActions.hasBluetoothConnect(ctx)
     val mode = remember(refresh) { mutableStateOf(Prefs.statusMode) }
@@ -370,10 +393,56 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
         }
 
         CarteCol {
-            Text("3. Barre d'état : couverture ou mode immersif", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
+            Text("3. Affichage au-dessus de la barre d'état (accessibilité)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Android interdit à une appli de retirer la barre d'état des autres applis. Deux solutions :",
+                "Mesuré sur ton RedMagic 11 Pro (REDMAGICOS11.5.9MR1_EA) : la fenêtre d'overlay classique " +
+                    "(TYPE_APPLICATION_OVERLAY) est dessinée SOUS la barre d'état, et policy_control=immersive.status=* " +
+                    "est ignoré par SystemUI. L'appli utilise donc un service d'accessibilité : il autorise une fenêtre " +
+                    "TYPE_ACCESSIBILITY_OVERLAY (couche 31, au-dessus de la barre d'état) et verrouille la vraie barre " +
+                    "d'état sous un masque noir quand l'île est visible (trou transparent sous le verre pour le flou). " +
+                    "Si ce type de fenêtre est refusé, l'appli se replie automatiquement sur l'overlay classique placé " +
+                    "SOUS la barre d'état : l'île reste visible, mais pas par-dessus.",
+                color = TexteDoux, fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                when {
+                    a11yConnected -> "Service d'accessibilité : connecté ✓"
+                    a11yEnabled -> "Service d'accessibilité : coché mais pas encore connecté (relance l'appli ou éteins/rallume l'écran)"
+                    else -> "Service d'accessibilité : non activé — l'île sera placée SOUS la barre d'état"
+                },
+                color = if (a11yConnected) Vert else Orange, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    SystemActions.openAccessibilitySettings(ctx)
+                    message = "Réglages → Accessibilité → Red Magic Island : active le service. S'il est grisé : Paramètres → Applications → Red Magic Island → ⋮ → Autoriser les paramètres restreints."
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF06121C)),
+            ) { Text("Ouvrir Accessibilité", fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Ou active-le une fois par adb (PC branché, débogage USB activé) :", color = Texte, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            CmdBox(SystemActions.ADB_ACCESSIBILITY) { clipboard.setText(AnnotatedString(SystemActions.ADB_ACCESSIBILITY)); message = "Commandes copiées." }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Si tu utilises déjà un autre service d'accessibilité (TalkBack, gestionnaire de mots de passe…), la 2e commande remplace la liste : préfère alors le commutateur dans Réglages → Accessibilité. " +
+                    "Le service ne lit aucun texte et n'agit sur aucune autre application.",
+                color = TexteDoux, fontSize = 12.sp,
+            )
+        }
+
+        CarteCol {
+            Text("4. Barre d'état : couverture ou mode immersif système", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Le mode immersif système (policy_control) est conservé mais il est IGNORÉ par REDMAGICOS sur ce téléphone : " +
+                    "le Diagnostic ne le marque OK que si la barre d'état est réellement masquée. Dans tous les cas, l'île est " +
+                    "recouverte par le masque du service d'accessibilité (section 3).",
                 color = TexteDoux, fontSize = 14.sp,
             )
             Spacer(Modifier.height(8.dp))
@@ -407,7 +476,7 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
         }
 
         CarteCol {
-            Text("4. Autorisations Android complémentaires", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
+            Text("5. Autorisations Android complémentaires", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
             Spacer(Modifier.height(4.dp))
             Text("Elles servent aux modules optionnels. Si elles manquent, l'île marche quand même : le bloc concerné disparaît.", color = TexteDoux, fontSize = 13.sp)
             PermRow("Notifications (alertes)", "Pour la notification persistante et l'alerte de compatibilité.", SystemActions.hasPostNotifications(ctx), "Autoriser") {
@@ -436,8 +505,10 @@ private fun ReglagesTab(refresh: Int, onRefresh: () -> Unit) {
 @Composable
 private fun DiagTab(diag: List<ModuleDiag>, refresh: Int, onRefresh: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val broken by Repository.broken.collectAsState()
     val info = remember(refresh) { SystemActions.deviceInfo(ctx) }
+    val proof = remember(refresh) { IslandService.displayProof }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -456,10 +527,35 @@ private fun DiagTab(diag: List<ModuleDiag>, refresh: Int, onRefresh: () -> Unit)
         }
 
         Button(
-            onClick = { Repository.refreshStatus(); Repository.runDiagnostics(); onRefresh() },
+            onClick = {
+                scope.launch {
+                    Repository.refreshStatus()
+                    Repository.runDiagnostics()
+                    IslandService.refreshDisplayProofNow()
+                    delay(700)
+                    Repository.runDiagnostics()
+                    onRefresh()
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF06121C)),
         ) { Text("Relancer le diagnostic", fontWeight = FontWeight.Bold) }
+
+        CarteCol {
+            Text("Preuve d'affichage", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Mesurée sur la vraie fenêtre et les vraies couches, pas sur le seul appel wm.addView.",
+                color = TexteDoux, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            proof.lines().forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Text(k, color = TexteDoux, fontSize = 12.sp, modifier = Modifier.width(170.dp))
+                    Text(v, color = Texte, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
+        }
 
         CarteCol {
             Text("Modules", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Texte)
@@ -516,7 +612,7 @@ private fun AideTab() {
                 "Repliée, l'île est une petite capsule de verre, sans aucun texte ni icône (au plus une mini pochette si une musique joue).",
                 "Un appui l'étire sur place : barre d'état (heure, 144Hz, notifications, Bluetooth, alarme, vibreur, vitesse réseau, Wi-Fi, signal, batterie) ou carte musique si un lecteur joue.",
                 "Re-appui sur l'île, glissement vers le haut, ou appui n'importe où ailleurs sur l'écran : l'île se replie.",
-                "Carte musique : lecture/pause, précédent, suivant, barre de progression (appui ou glissement pour avancer). La cloche bascule vers la barre d'état.",
+                "Carte musique : lecture/pause, précédent, suivant, barre de progression (appui ou glissement pour avancer). La cloche en haut à droite bascule vers la barre d'état.",
                 "La notification « Red Magic Island » permet de masquer, afficher ou arrêter l'île sans ouvrir l'appli.",
                 "L'île disparaît quand l'écran est éteint ou verrouillé, et se replace en rotation.",
             ).forEach { Text("• $it", color = TexteDoux, fontSize = 14.sp, modifier = Modifier.padding(vertical = 3.dp)) }
